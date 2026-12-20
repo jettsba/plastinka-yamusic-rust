@@ -313,8 +313,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Bars {
 /// Сколько лучей по кругу.
 pub const RAYS: usize = 96;
 /// Диаметр точки луча и шаг между точками, пиксели.
-const DOT: f32 = 4.0;
-const DOT_STEP: f32 = 2.5;
+const DOT: f32 = 3.0;
+const DOT_STEP: f32 = 2.0;
 /// Самый короткий луч (на тишине): одна точка.
 const MIN_LENGTH: f32 = DOT;
 
@@ -344,15 +344,18 @@ pub fn ray_length(level: f32, max: f32) -> f32 {
 }
 
 /// Центры точек луча длиной `length`, начиная с радиуса `inner` от центра.
-pub fn ray_dots(center: iced::Point, angle: f32, inner: f32, length: f32) -> Vec<iced::Point> {
+pub fn ray_dots(
+    center: iced::Point,
+    angle: f32,
+    inner: f32,
+    length: f32,
+) -> impl ExactSizeIterator<Item = iced::Point> {
     let (sin, cos) = angle.sin_cos();
     let count = ((length - DOT) / DOT_STEP).max(0.0) as usize + 1;
-    (0..count)
-        .map(|n| {
-            let radius = inner + DOT / 2.0 + n as f32 * DOT_STEP;
-            iced::Point::new(center.x + radius * sin, center.y + radius * cos)
-        })
-        .collect()
+    (0..count).map(move |n| {
+        let radius = inner + DOT / 2.0 + n as f32 * DOT_STEP;
+        iced::Point::new(center.x + radius * sin, center.y + radius * cos)
+    })
 }
 
 /// Круговой спектр: лучи из точек цвета `color` вокруг центра, начиная с
@@ -416,7 +419,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Rays {
             let length = ray_length(level, self.max);
             let dots = ray_dots(center, ray_angle(ray), self.inner, length);
             let count = dots.len().max(1) as f32;
-            for (n, dot) in dots.into_iter().enumerate() {
+            for (n, dot) in dots.enumerate() {
                 // К концу луча точки бледнеют.
                 let fade = 1.0 - 0.6 * (n as f32 / count);
                 renderer.fill_quad(
@@ -474,7 +477,7 @@ mod tests {
     fn dots_start_at_the_inner_radius_and_go_outward() {
         let center = iced::Point::new(100.0, 100.0);
         // Угол 0 — вниз.
-        let dots = ray_dots(center, 0.0, 50.0, 20.0);
+        let dots: Vec<_> = ray_dots(center, 0.0, 50.0, 20.0).collect();
         let first = dots.first().unwrap();
         assert!((first.x - 100.0).abs() < 1e-3);
         assert!((first.y - (150.0 + DOT / 2.0)).abs() < 1e-3);

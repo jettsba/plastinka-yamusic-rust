@@ -13,6 +13,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use iced::animation::Animation;
+use iced::time::Instant;
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, text_input,
 };
@@ -77,6 +79,7 @@ pub enum Page {
 pub(super) struct Menu {
     pub track: Track,
     at: Point,
+    reveal: Animation<bool>,
     /// Строка списка, из которой открыли (у кнопки в плеере — `None`): у
     /// строки видна кнопка «…», пока меню открыто.
     origin: Option<(ListKey, usize)>,
@@ -337,6 +340,14 @@ pub(super) struct Frame {
     pub height: f32,
 }
 
+impl Frame {
+    fn anchor(self, at: Point) -> Point {
+        let x = (at.x - self.x).clamp(0.0, MENU_WIDTH);
+        let y = (at.y - self.y).clamp(0.0, self.height);
+        Point::new(x - MENU_WIDTH / 2.0, y - self.height / 2.0)
+    }
+}
+
 /// Положение и высота карточки высотой `content` у курсора `at` в окне
 /// `window`: у края окна меню отодвигается внутрь, у нижнего раскрывается
 /// вверх; если не помещается ни вниз, ни вверх, прижимается к нижнему краю,
@@ -477,10 +488,38 @@ impl Library {
             .is_some_and(|(open, at)| open == key && *at == index)
     }
 
+    pub(super) fn close_track_menu(&mut self) -> bool {
+        let Some(menu) = &mut self.menu else {
+            return false;
+        };
+        if menu.reveal.value() {
+            menu.reveal.go_mut(false, Instant::now());
+        }
+        true
+    }
+
+    pub(super) fn menu_transitioning(&self, now: Instant) -> bool {
+        // Последний кадр нужен и при паузе, чтобы убрать закрытое меню.
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| !menu.reveal.value() || menu.reveal.is_animating(now))
+    }
+
+    pub(super) fn finish_menu_transition(&mut self, now: Instant) {
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| !menu.reveal.value() && !menu.reveal.is_animating(now))
+        {
+            self.menu = None;
+        }
+    }
+
     fn open_menu(&mut self, track: Track, origin: Option<(ListKey, usize)>) -> Task<Message> {
         self.menu = Some(Menu {
             track,
             at: self.pointer,
+            reveal: anim::popover(false).go(true, Instant::now()),
             origin,
             page: Page::Main,
         });
@@ -520,7 +559,7 @@ impl Library {
             Msg::Open(key, index) => {
                 // Повторное нажатие «…» той же строки закрывает меню.
                 if self.menu_on_row(&key, index) {
-                    self.menu = None;
+                    self.close_track_menu();
                     return (Task::none(), None);
                 }
                 let track = self
@@ -537,7 +576,7 @@ impl Library {
                 None => (Task::none(), None),
             },
             Msg::Close => {
-                self.menu = None;
+                self.close_track_menu();
                 (Task::none(), None)
             }
             Msg::Page(page) => {
@@ -1153,6 +1192,7 @@ impl Library {
     /// Меню или диалог поверх окна. `None` — ничего не открыто.
     pub(super) fn track_menu_overlay<'a>(
         &'a self,
+        now: Instant,
         window: Size,
         covers: &'a Covers,
         turn: f32,
@@ -1164,10 +1204,12 @@ impl Library {
                 Dialog::About(dialog) => self.about_view(dialog, window, covers, turn),
             });
         }
-        self.menu.as_ref().map(|menu| self.menu_view(menu, window))
+        self.menu
+            .as_ref()
+            .map(|menu| self.menu_view(menu, window, now))
     }
 
-    fn menu_view<'a>(&'a self, menu: &'a Menu, window: Size) -> Element<'a, App> {
+    fn menu_view<'a>(&'a self, menu: &'a Menu, window: Size, now: Instant) -> Element<'a, App> {
         let track = &menu.track;
         let shown = self.shown(track);
         let facts = self.menu_facts(track);
@@ -1208,11 +1250,20 @@ impl Library {
                 ))
                 .style(scroll::thin),
         );
-        let card = container(column![title, list].width(Length::Fill))
+        // Ближний к указателю край остаётся на месте и при раскрытии вверх.
+        let motion = anim::Popover::at(&menu.reveal, now);
+        let content = anim::motion(column![title, list].width(Length::Fill))
+            .reveal(theme::surface_2(), motion.content);
+        let card = container(content)
             .width(MENU_WIDTH)
             .height(frame.height)
             .padding(MENU_PAD)
-            .style(|_| popover());
+            .style(move |_| widgets::popover_card(motion.shell, widgets::RADIUS_XL));
+        let shrink = 0.08 * (1.0 - motion.motion);
+        let anchor = frame.anchor(menu.at);
+        let card = anim::motion(card)
+            .scale(1.0 - shrink)
+            .offset(anchor.x * shrink, anchor.y * shrink);
         let placed = container(opaque(card))
             .padding(Padding {
                 top: frame.y,
@@ -1221,6 +1272,14 @@ impl Library {
             })
             .width(Length::Fill)
             .height(Length::Fill);
+        // Уходящая карточка уже не должна принимать команды трека.
+        if !menu.reveal.value() {
+            return iced::widget::stack![
+                placed,
+                opaque(Space::new().width(Length::Fill).height(Length::Fill))
+            ]
+            .into();
+        }
         opaque(
             mouse_area(placed)
                 .on_press(tm(Msg::Close))
@@ -1646,19 +1705,6 @@ fn open_in_browser(url: &str) -> Option<Effect> {
 
 // ------------------------------------------------------------ виджеты
 
-fn popover() -> iced::widget::container::Style {
-    iced::widget::container::Style {
-        background: Some(theme::surface_2().into()),
-        border: Border {
-            color: theme::outline(),
-            width: 1.0,
-            radius: widgets::RADIUS_M.into(),
-        },
-        shadow: widgets::popover_shadow(),
-        ..iced::widget::container::Style::default()
-    }
-}
-
 fn field_style(_: &iced::Theme, _: text_input::Status) -> text_input::Style {
     text_input::Style {
         background: Color::TRANSPARENT.into(),
@@ -1978,6 +2024,18 @@ mod tests {
         let at = Point::new(100.0, 100.0);
         let frame = frame(at, 300.0, window);
         assert!(near(frame.x, 100.0) && near(frame.y, 100.0) && near(frame.height, 300.0));
+    }
+
+    #[test]
+    fn menu_animation_starts_at_the_pressed_edge() {
+        let window = Size::new(1280.0, 800.0);
+        let at = Point::new(1028.0, 755.0);
+        let card = frame(at, 560.0, window);
+        let origin = card.anchor(at);
+        assert_eq!(origin.y, card.height / 2.0);
+        assert_eq!(card.x + MENU_WIDTH / 2.0 + origin.x, at.x);
+        let top = Point::new(40.0, 40.0);
+        assert_eq!(frame(top, 560.0, window).anchor(top).y, -280.0);
     }
 
     #[test]

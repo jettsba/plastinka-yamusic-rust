@@ -322,11 +322,6 @@ pub fn divider<'a>() -> Element<'a, Message> {
     block(Length::Fill, 1, theme::border(), 0.0)
 }
 
-/// Вертикальный разделитель 1 px.
-pub fn vertical_divider<'a>() -> Element<'a, Message> {
-    block(1, Length::Fill, theme::border(), 0.0)
-}
-
 /// Тень большой обложки в шапке.
 pub fn cover_shadow() -> Shadow {
     Shadow {

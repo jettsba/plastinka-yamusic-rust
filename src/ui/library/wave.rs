@@ -8,7 +8,7 @@
 //! — `docs/api/stage-8.md`.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use iced::gradient::Linear;
@@ -49,6 +49,7 @@ const FEEDBACK_LIMIT: usize = 100;
 /// Обложка и квадрат вокруг неё, где рисуется круговой спектр: лучи
 /// начинаются чуть дальше угла скруглённого квадрата и растут наружу.
 const COVER: f32 = 220.0;
+const COVER_RADIUS: f32 = 26.0;
 const ART: f32 = 380.0;
 const RAYS_INNER: f32 = 152.0;
 const RAYS_LENGTH: f32 = 36.0;
@@ -61,6 +62,50 @@ const PULSE_SECONDS: f32 = 2.4;
 const PULSE_SCALE: f32 = 0.06;
 /// Смена цвета волны (трек, включение плагина).
 const TINT_FADE: Duration = Duration::from_millis(300);
+
+/// Свет и тень поверх цвета волны. Одна маленькая маска на все треки
+/// и темы: при смене цвета не создаём текстуру размером с окно.
+fn wave_light() -> iced::widget::image::Handle {
+    use iced::widget::image::Handle;
+    static LIGHT: OnceLock<Handle> = OnceLock::new();
+    LIGHT
+        .get_or_init(|| {
+            const W: u16 = 256;
+            const H: u16 = 160;
+            let mut pixels = Vec::with_capacity(usize::from(W) * usize::from(H) * 4);
+            for y in 0..H {
+                let v = f32::from(y) / f32::from(H);
+                for x in 0..W {
+                    let u = f32::from(x) / f32::from(W);
+                    let dx = u - 0.5;
+                    let dy = v - 0.39;
+                    let glow = (-10.0 * dx * dx - 14.0 * dy * dy).exp();
+                    let strand = |distance: f32| {
+                        0.21 * (-65.0 * distance.abs()).exp() + 0.24 * (-8.0 * distance.abs()).exp()
+                    };
+                    let first = strand(dy + 0.76 * dx - 0.105 * (10.0 * dx).sin());
+                    let second = strand(dy - 0.54 * dx + 0.095 * (11.0 * dx).sin());
+                    let light = (first + second * 0.58 + glow * 0.34) * (1.0 - 3.6 * dx * dx);
+                    let shade = 0.62 * (1.0 - glow);
+                    let color = Color::from_rgb(0.84, 0.91, 1.0);
+                    // К краям плавно затемняем цвет, сохраняя светлые нити.
+                    let light = light.min(0.68);
+                    let alpha = light + shade * (1.0 - light);
+                    let pixel = theme::mix(Color::BLACK, color, light / alpha.max(0.001));
+                    pixels.extend(theme::alpha(pixel, alpha).into_rgba8());
+                }
+            }
+            Handle::from_rgba(u32::from(W), u32::from(H), pixels)
+        })
+        .clone()
+}
+
+/// При малой высоте сначала уменьшается обложка вместе со спектром,
+/// чтобы управление оставалось под названием и не уходило за край.
+fn art_side(size: iced::Size) -> f32 {
+    let controls = if size.height < 480.0 { 236.0 } else { 278.0 };
+    (size.height - controls).min(size.width).clamp(72.0, ART)
+}
 
 /// Сообщения волны.
 #[derive(Clone)]
@@ -320,7 +365,12 @@ impl Tint {
     }
 
     fn at(&self, now: Instant) -> Color {
-        theme::mix(self.from, self.to, self.progress(now))
+        // В конце возвращаем сам цвет без погрешности интерполяции.
+        if self.animating(now) {
+            theme::mix(self.from, self.to, self.progress(now))
+        } else {
+            self.to
+        }
     }
 
     fn animating(&self, now: Instant) -> bool {
@@ -1276,7 +1326,17 @@ impl Library {
         let screen = self.wave_screen();
         let playing = screen != Screen::Start;
         let body = if playing {
-            self.wave_playing(covers, turn, now, visualizer, screen == Screen::Foreign)
+            iced::widget::responsive(move |size| {
+                self.wave_playing(
+                    covers,
+                    turn,
+                    now,
+                    visualizer,
+                    screen == Screen::Foreign,
+                    size,
+                )
+            })
+            .into()
         } else {
             match &self.wave.phase {
                 Phase::Idle => self.wave_idle(now),
@@ -1302,25 +1362,35 @@ impl Library {
             }
         };
         let tint = self.wave_color(now);
-        // Фон волны — цвет окна с цветным градиентом сверху. На светлом фоне
-        // градиент слабее: тёмный оттенок иначе серит верх экрана и тексты
-        // теряют контраст.
-        let tint_alpha = match theme::current_tone() {
-            theme::Tone::Dark => 0.35,
-            theme::Tone::Light => 0.2,
+        let dark = theme::current_tone() == theme::Tone::Dark;
+        let base = theme::surface_1();
+        let top = theme::mix(base, tint, if dark { 0.42 } else { 0.12 });
+        let middle = theme::mix(base, tint, if dark { 0.64 } else { 0.23 });
+        let backdrop = fill(move || container::Style {
+            background: Some(Background::Gradient(
+                Linear::new(Degrees(180.0))
+                    .add_stop(0.0, top)
+                    .add_stop(0.38, middle)
+                    .add_stop(0.76, theme::mix(base, tint, 0.06))
+                    .add_stop(1.0, base)
+                    .into(),
+            )),
+            border: Border::default().rounded(super::PAGE_RADIUS),
+            ..container::Style::default()
+        });
+        // Используем уже приходящие кадры спектра, без отдельного таймера.
+        let level = if visualizer && playing {
+            self.spectrum.levels().into_iter().fold(0.0_f32, f32::max)
+        } else {
+            0.0
         };
-        let mut layers = stack![
-            fill(move || container::Style {
-                background: Some(Background::Gradient(
-                    Linear::new(Degrees(180.0))
-                        .add_stop(0.0, theme::alpha(tint, tint_alpha))
-                        .add_stop(1.0, theme::clear(tint))
-                        .into(),
-                )),
-                ..container::Style::default()
-            }),
-            body
-        ];
+        let glow = iced::widget::image(wave_light())
+            .content_fit(iced::ContentFit::Fill)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .border_radius(super::PAGE_RADIUS)
+            .opacity(if dark { 0.85 + level * 0.12 } else { 0.16 });
+        let mut layers = stack![backdrop, glow, body];
         // Полноэкранный плеер: значок в правом верхнем углу.
         if playing {
             layers = layers.push(
@@ -1417,7 +1487,14 @@ impl Library {
         now: Instant,
         visualizer: bool,
         foreign: bool,
+        size: iced::Size,
     ) -> Element<'a, App> {
+        let art_side = art_side(size);
+        let scale = art_side / ART;
+        let side = COVER * scale;
+        let radius = COVER_RADIUS * scale;
+        let narrow = size.width < 390.0;
+        let text_width = (size.width - 40.0).clamp(1.0, TEXT_WIDTH + 160.0);
         let Some(queue) = &self.queue else {
             return Space::new().into();
         };
@@ -1453,15 +1530,15 @@ impl Library {
             track,
             self.motion.cover_from.as_ref(),
             super::anim::progress(&self.motion.cover_fade, now),
-            COVER,
-            16.0,
+            side,
+            radius,
         );
         let cover: Element<'a, App> = match covers.big(track.cover_uri.as_deref(), now) {
             Some((big, opacity)) if opacity >= 1.0 => {
-                widgets::picture(&big.cover, COVER, 16.0, 1.0)
+                widgets::picture(&big.cover, side, radius, 1.0)
             }
             Some((big, opacity)) => {
-                stack![base, widgets::picture(&big.cover, COVER, 16.0, opacity)].into()
+                stack![base, widgets::picture(&big.cover, side, radius, opacity)].into()
             }
             None => base,
         };
@@ -1469,11 +1546,11 @@ impl Library {
         // проступает значок «развернуть», как в плеере снизу.
         let glyph: Element<'a, App> = icon(Icon::Expand, 24.0, theme::text_primary()).into();
         let badge = container(center(glyph))
-            .width(COVER)
-            .height(COVER)
-            .style(|_| container::Style {
+            .width(side)
+            .height(side)
+            .style(move |_| container::Style {
                 background: Some(theme::alpha(theme::bg(), 0.5).into()),
-                border: Border::default().rounded(16.0),
+                border: Border::default().rounded(radius),
                 ..container::Style::default()
             });
         let cover: Element<'a, App> = iced::widget::mouse_area(widgets::with_tooltip(
@@ -1488,17 +1565,22 @@ impl Library {
         let backdrop: Element<'a, App> = if visualizer {
             center(visualizer::rays(
                 self.spectrum.levels(),
-                accent,
-                RAYS_INNER,
-                RAYS_LENGTH,
+                theme::alpha(theme::mix(accent, theme::text_primary(), 0.54), 0.8),
+                RAYS_INNER * scale,
+                RAYS_LENGTH * scale,
             ))
             .into()
         } else {
-            stack![halo(300.0, 0.06), halo(256.0, 0.09)].into()
+            stack![halo(300.0 * scale, 0.06), halo(256.0 * scale, 0.09)].into()
         };
+        let cover = container(cover).style(move |_| container::Style {
+            border: Border::default().rounded(radius),
+            shadow: widgets::cover_shadow(),
+            ..container::Style::default()
+        });
         let art = container(stack![backdrop, center(cover)])
-            .width(ART)
-            .height(ART);
+            .width(art_side)
+            .height(art_side);
 
         let mut tags = row![].spacing(6).align_y(Alignment::Center);
         if self.ai_track(original) {
@@ -1513,7 +1595,7 @@ impl Library {
                 Style::Headline,
                 theme::text_secondary(),
             ))
-            .width(TEXT_WIDTH)
+            .width(text_width)
             .align_x(Alignment::Center)
             .clip(true)
             .into()
@@ -1526,21 +1608,22 @@ impl Library {
                 )
                 .centered(),
             )
-            .width(TEXT_WIDTH)
+            .width(text_width)
             .into()
         };
         let liked = self.liked.contains(&original.id);
         let playing = self.player.playing;
         // Порядок, как в плеере снизу: «Не нравится», назад, пауза, вперёд,
         // повтор, «Нравится»; вне волны ещё и перемешивание.
+        let button_size = if narrow { Size::S } else { Size::M };
         let dislike: Element<'a, App> = if foreign {
             // Как в плеере снизу вне волны: «Не нравится» не работает.
-            widgets::icon_button(Icon::Dislike, Size::M, false, None)
+            widgets::icon_button(Icon::Dislike, button_size, false, None)
         } else {
             widgets::with_tooltip(
                 widgets::icon_button(
                     Icon::Dislike,
-                    Size::M,
+                    button_size,
                     false,
                     Some(Lib(Message::Wave(Msg::Dislike))),
                 ),
@@ -1548,10 +1631,10 @@ impl Library {
                 iced::widget::tooltip::Position::Top,
             )
         };
-        let shuffle: Element<'a, App> = if foreign {
+        let shuffle = if foreign {
             widgets::icon_button(
                 Icon::Shuffle,
-                Size::M,
+                button_size,
                 self.player.shuffle,
                 Some(Lib(Message::ToggleShuffle)),
             )
@@ -1577,31 +1660,51 @@ impl Library {
                 self.wave.repeat_one,
             )
         };
+        let play = button(center(icon(
+            if playing {
+                Icon::PauseFilled
+            } else {
+                Icon::PlayFilled
+            },
+            19.0,
+            theme::bg(),
+        )))
+        .width(44)
+        .height(44)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .on_press(Lib(Message::TogglePlay));
+        let play = anim::hover_fill(
+            play,
+            theme::text_primary(),
+            theme::mix(theme::text_primary(), accent, 0.22),
+            widgets::ROUND,
+        );
+        let squeeze = (std::f32::consts::PI * anim::progress(&self.motion.pulse, now)).sin();
+        let play = anim::motion(play).scale(1.0 - 0.1 * squeeze);
+        let separator = || widgets::block(1, 18, theme::alpha(theme::text_primary(), 0.14), 1.0);
         let buttons = row![
             dislike,
+            separator(),
             shuffle,
             widgets::icon_button(
                 Icon::PreviousFilled,
-                Size::M,
+                button_size,
                 false,
                 // В волне назад можно, только если в ней уже что-то играло.
                 (foreign || queue.current > 0).then_some(Lib(Message::Previous)),
             ),
+            play,
             widgets::icon_button(
-                if playing {
-                    Icon::PauseFilled
-                } else {
-                    Icon::PlayFilled
-                },
-                Size::M,
-                true,
-                Some(Lib(Message::TogglePlay)),
+                Icon::NextFilled,
+                button_size,
+                false,
+                Some(Lib(Message::Next)),
             ),
-            widgets::icon_button(Icon::NextFilled, Size::M, false, Some(Lib(Message::Next)),),
             widgets::with_tooltip(
                 widgets::icon_button(
                     repeat_icon,
-                    Size::M,
+                    button_size,
                     repeat_on,
                     Some(Lib(Message::CycleRepeat)),
                 ),
@@ -1612,19 +1715,31 @@ impl Library {
                 },
                 iced::widget::tooltip::Position::Top,
             ),
+            separator(),
             widgets::icon_button(
                 if liked {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
-                Size::M,
+                button_size,
                 liked,
                 Some(Lib(Message::ToggleLike(original.clone()))),
             ),
         ]
-        .spacing(14)
+        .spacing(if narrow { 2 } else { 6 })
         .align_y(Alignment::Center);
+        let buttons = container(buttons)
+            .padding([7, if narrow { 6 } else { 12 }])
+            .style(|_| container::Style {
+                background: Some(theme::alpha(theme::bg(), 0.72).into()),
+                border: Border::default()
+                    .rounded(widgets::ROUND)
+                    .width(1)
+                    .color(theme::alpha(theme::text_primary(), 0.12)),
+                shadow: widgets::cover_shadow(),
+                ..container::Style::default()
+            });
 
         let next: Element<'a, App> = if foreign {
             Space::new().height(18).into()
@@ -1640,7 +1755,7 @@ impl Library {
                 None => "Далее: загружаем…".to_owned(),
             };
             container(theme::line(text, Style::Secondary, theme::text_tertiary()))
-                .width(TEXT_WIDTH)
+                .width(text_width)
                 .align_x(Alignment::Center)
                 .clip(true)
                 .into()
@@ -1651,9 +1766,18 @@ impl Library {
         };
         // Длинное название прокручивается, как в плеере снизу.
         let title = container(
-            marquee(track.display_title(), Style::Display, theme::text_primary()).centered(),
+            marquee(
+                track.display_title(),
+                if size.height < 540.0 || narrow {
+                    Style::Title
+                } else {
+                    Style::Display
+                },
+                theme::text_primary(),
+            )
+            .centered(),
         )
-        .width(TEXT_WIDTH);
+        .width(text_width);
         // Над названием: «Моя волна» или (чужая очередь, волна по треку)
         // таблетка источника и крестик, что запускает обычную волну.
         let close = if foreign {
@@ -1701,7 +1825,7 @@ impl Library {
                 quality,
                 next,
             ]
-            .spacing(10)
+            .spacing(if size.height < 480.0 { 4 } else { 10 })
             .align_x(Alignment::Center),
         )
         .into()
@@ -1715,6 +1839,7 @@ fn source_pill<'a>(label: String, on_press: Option<App>) -> Element<'a, App> {
     // Одно целое: подпись и шеврон в одном ряду, равные отступы по краям,
     // у шеврона ни подложки, ни своей кнопки.
     let content = row![
+        icon(Icon::Wave, 16.0, theme::text_primary()),
         container(theme::line(label, Style::BodyStrong, theme::text_primary()))
             .max_width(360)
             .clip(true),
@@ -1723,8 +1848,11 @@ fn source_pill<'a>(label: String, on_press: Option<App>) -> Element<'a, App> {
     .spacing(6)
     .align_y(Alignment::Center);
     let style = |fill: f32| button::Style {
-        background: Some(theme::alpha(theme::text_primary(), fill).into()),
-        border: Border::default().rounded(widgets::ROUND),
+        background: Some(theme::alpha(theme::bg(), 0.55 - fill).into()),
+        border: Border::default()
+            .rounded(widgets::ROUND)
+            .width(1)
+            .color(theme::alpha(theme::text_primary(), 0.1)),
         ..button::Style::default()
     };
     match on_press {
@@ -2122,6 +2250,7 @@ mod tests {
         assert!(!library.in_wave());
         let mut covers = Covers::new(None);
         let pixel = || image::Handle::from_rgba(1, 1, vec![0, 0, 255, 255]);
+        let _ = covers.want_big(Some(uri), Some(&reqwest::Client::new()));
         covers.big_finished(
             uri.to_owned(),
             Some(Arc::new(Big {
@@ -2144,6 +2273,16 @@ mod tests {
         let now = Instant::now();
         library.sync_wave_tint(&covers, now);
         assert_eq!(library.wave_color(now + TINT_FADE), color);
+        library.plugins.vibe = false;
+        library.sync_wave_tint(&covers, now + TINT_FADE);
+        assert_eq!(library.wave_color(now + TINT_FADE * 2), theme::accent());
+    }
+
+    #[test]
+    fn cover_and_rays_shrink_together() {
+        assert_eq!(art_side(iced::Size::new(1040.0, 668.0)), ART);
+        assert!(art_side(iced::Size::new(720.0, 475.0)) < ART);
+        assert!(art_side(iced::Size::new(235.0, 668.0)) <= 235.0);
     }
 
     #[test]

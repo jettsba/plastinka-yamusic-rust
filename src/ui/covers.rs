@@ -38,8 +38,8 @@ const BIG_MAX_SIDE: u32 = 3000;
 const BIG_MAX_ALLOC: u64 = 64 * 1024 * 1024;
 /// Сторона большой обложки, которую отдаём окну.
 const BIG_SIDE: u32 = 600;
-/// Сколько больших обложек держать в памяти.
-const BIG_KEEP: usize = 4;
+/// Для смены трека достаточно текущей и предыдущей обложки с фоном.
+const BIG_KEEP: usize = 2;
 /// Сколько обложек грузить одновременно.
 const MAX_IN_FLIGHT: usize = 6;
 /// Больше картинка 300×300 не бывает; всё крупнее — не обложка.
@@ -56,10 +56,9 @@ const ALLOWED_HOSTS: [&str; 4] = [
     "t2.genius.com",
 ];
 
-/// Сколько сжатых байт обложек держать в памяти. Около 25 МБ — это больше
-/// тысячи обложек: за день прослушивания в предел не упираемся, но память не
-/// растёт бесконечно. Вытесненная обложка снова берётся из дискового кэша.
-const MAX_CACHED_BYTES: usize = 24 * 1024 * 1024;
+/// Бюджет сжатых миниатюр. Видимые обложки защищены от вытеснения,
+/// остальные при повторном показе можно взять из дискового кэша.
+const MAX_CACHED_BYTES: usize = 12 * 1024 * 1024;
 /// Вес неудавшейся обложки в том же счёте байт: записи копеечные, но и их
 /// накопится не бесконечно много.
 const FAILED_WEIGHT: usize = 512;
@@ -210,8 +209,7 @@ impl Covers {
             return Task::none();
         }
         if self.big.len() >= BIG_KEEP {
-            // Выкидываем самую старую. Если она ещё грузилась, её ответ просто
-            // ляжет заново.
+            // При быстром перелистывании ответ может прийти после вытеснения.
             self.big.remove(0);
         }
         self.big.push((uri.to_owned(), BigEntry::Loading));
@@ -245,23 +243,22 @@ impl Covers {
 
     /// Большая обложка загрузилась (или нет).
     pub fn big_finished(&mut self, uri: String, big: Option<Arc<Big>>) {
-        let now = Instant::now();
-        let entry = match big {
+        // Запоздалый ответ не должен вытеснить текущую обложку и сбить
+        // цвет VibeColorizer. У повторного запроса приоритет у первого успеха.
+        let Some((_, slot)) = self.big.iter_mut().find(|(key, _)| *key == uri) else {
+            return;
+        };
+        if matches!(slot, BigEntry::Ready(..)) {
+            return;
+        }
+        *slot = match big {
             Some(big) => {
+                let now = Instant::now();
                 self.last_ready = Some(now);
                 BigEntry::Ready(big, now)
             }
             None => BigEntry::Failed,
         };
-        match self.big.iter_mut().find(|(key, _)| *key == uri) {
-            Some((_, slot)) => *slot = entry,
-            None => {
-                if self.big.len() >= BIG_KEEP {
-                    self.big.remove(0);
-                }
-                self.big.push((uri, entry));
-            }
-        }
     }
 
     /// Обложка по шаблону `uri`. Непрозрачность свежей обложки считается на
@@ -294,7 +291,6 @@ impl Covers {
         http: Option<&reqwest::Client>,
     ) -> Task<Message> {
         self.tick = self.tick.wrapping_add(1);
-        let mut seen = HashSet::new();
         let mut wanted = Vec::new();
         self.visible.clear();
         for (grade, uri) in visible {
@@ -302,15 +298,14 @@ impl Covers {
                 continue;
             }
             let key = (grade, uri.to_owned());
-            if !seen.insert(key.clone()) {
+            if !self.visible.insert(key.clone()) {
                 continue;
             }
             // Видимое отмечаем свежим; чего нет (в том числе вытесненное) — просим.
             match self.entries.get_mut(&key) {
                 Some(entry) => entry.touch(self.tick),
-                None => wanted.push(key.clone()),
+                None => wanted.push(key),
             }
-            self.visible.insert(key);
         }
         self.wanted = wanted;
         self.pump(http)
@@ -426,19 +421,19 @@ fn prepare_big(bytes: Vec<u8>) -> Option<Big> {
         .ok()?;
     reader.limits(limits);
     let picture = reader.decode().ok()?;
-    let cover = if picture.width() > BIG_SIDE || picture.height() > BIG_SIDE {
-        picture.resize(BIG_SIDE, BIG_SIDE, ::image::imageops::FilterType::Triangle)
-    } else {
-        picture.clone()
-    }
-    .to_rgba8();
     let small = picture
         .resize_exact(
             BACKDROP_SIDE,
             BACKDROP_SIDE,
             ::image::imageops::FilterType::Triangle,
         )
-        .to_rgba8();
+        .into_rgba8();
+    let cover = if picture.width() > BIG_SIDE || picture.height() > BIG_SIDE {
+        picture.resize(BIG_SIDE, BIG_SIDE, ::image::imageops::FilterType::Triangle)
+    } else {
+        picture
+    }
+    .into_rgba8();
     let average = crate::plugins::vibe::average_rgb(small.as_raw());
     let mut pixels = ::image::imageops::blur(&small, BACKDROP_SIGMA).into_raw();
     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -886,6 +881,19 @@ mod tests {
         assert!(looks_like_image(b"RIFF\0\0\0\0WEBPVP8 "));
         assert!(!looks_like_image(b"<html>"));
         assert!(!looks_like_image(b""));
+    }
+
+    #[test]
+    fn late_cover_cannot_displace_current_tracks() {
+        let mut covers = Covers::new(None);
+        let http = reqwest::Client::new();
+        for n in 1..=3 {
+            let _ = covers.want_big(Some(&uri(n)), Some(&http));
+        }
+        covers.big_finished(uri(1), None);
+        assert_eq!(covers.big.len(), BIG_KEEP);
+        assert!(covers.big.iter().all(|(key, _)| key != &uri(1)));
+        assert!(covers.big.iter().any(|(key, _)| key == &uri(3)));
     }
 
     #[test]

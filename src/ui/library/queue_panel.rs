@@ -238,7 +238,7 @@ impl Library {
             widgets::cover(
                 cover_art(covers, self.art_track(original)),
                 COVER,
-                widgets::RADIUS_S
+                widgets::RADIUS_M
             ),
             column![name, container(artists).clip(true)]
                 .spacing(2)

@@ -2947,7 +2947,7 @@ impl App {
             if let Some(menu) = library.wave_menu(self.now, window_size, self.moment().sidebar) {
                 layers = layers.push(menu);
             }
-            if let Some(overlay) = library.overlay(self.size, &self.covers, self.turn()) {
+            if let Some(overlay) = library.overlay(self.now, self.size, &self.covers, self.turn()) {
                 layers = layers.push(overlay);
             }
         }

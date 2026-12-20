@@ -103,6 +103,9 @@ pub const SIDEBAR: f32 = 232.0;
 pub const SIDEBAR_COLLAPSED: f32 = 72.0;
 /// Боковой отступ содержимого меню и сторона кнопки сворачивания.
 const SIDEBAR_PAD: f32 = 12.0;
+const NAV_RADIUS: f32 = 15.0;
+const PAGE_RADIUS: f32 = 24.0;
+const PAGE_GAP: f32 = 8.0;
 const TOGGLE: f32 = 32.0;
 /// Уже этой ширины меню показывает только иконки (пока сворачивается).
 const SIDEBAR_ICONS_BELOW: f32 = 150.0;
@@ -156,9 +159,9 @@ const VOLUME_ICON_SIDE: f32 = 32.0;
 /// Всплывающая панель громкости: размеры «таблетки», высота ползунка и
 /// зазор до плеера (через него курсор переходит со значка на панель).
 const VOLUME_PANEL_WIDTH: f32 = 44.0;
-const VOLUME_PANEL_HEIGHT: f32 = 212.0;
-const VOLUME_SLIDER_HEIGHT: f32 = 150.0;
-const VOLUME_PANEL_GAP: f32 = 32.0;
+const VOLUME_PANEL_HEIGHT: f32 = 188.0;
+const VOLUME_SLIDER_HEIGHT: f32 = 126.0;
+const VOLUME_PANEL_GAP: f32 = 23.0;
 /// Сколько панель громкости остаётся после ухода курсора.
 const VOLUME_CLOSE_DELAY: Duration = Duration::from_millis(250);
 /// Появление и исчезновение панели громкости.
@@ -290,7 +293,7 @@ fn extras_fit(room: f32, fullscreen: bool, badge: Option<StreamInfo>) -> ExtrasF
 /// Где на экране плеер: отступы слева и справа при ширине меню `sidebar`.
 /// Сообщения выводятся по его центру.
 pub fn player_insets(sidebar: f32) -> (f32, f32) {
-    (sidebar + 1.0, 0.0)
+    (sidebar, 0.0)
 }
 /// Громкость при запуске.
 const START_VOLUME: f32 = 0.7;
@@ -708,7 +711,9 @@ impl PlayerMotion {
             cover_fade: anim::settled(true, anim::COVER),
             seek_hover: anim::settled(false, anim::HOVER),
             sound_panel: anim::popover(false),
-            volume_panel: anim::settled(false, VOLUME_PANEL_FADE),
+            volume_panel: Animation::new(false)
+                .duration(VOLUME_PANEL_FADE)
+                .easing(iced::animation::Easing::Linear),
             volume_over_icon: false,
             volume_over_panel: false,
             volume_dragging: false,
@@ -1036,7 +1041,12 @@ impl Library {
 
     /// Ширина окна и меню (уже после сворачивания): по ним строится сетка.
     pub fn set_layout(&mut self, window_width: f32, sidebar: f32) {
-        self.panel_width = (window_width - sidebar - 1.0).max(0.0);
+        let side = if self.lyrics_open() || self.queue_open() {
+            lyrics::PANEL_WIDTH + PAGE_GAP
+        } else {
+            0.0
+        };
+        self.panel_width = (window_width - sidebar - PAGE_GAP - side).max(0.0);
     }
 
     fn load_likes(&mut self, http: Option<&reqwest::Client>) -> Task<Message> {
@@ -1153,6 +1163,7 @@ impl Library {
     /// Кадр: спектр (`enabled` — визуализатор включён) и плавная прокрутка.
     pub fn frame(&mut self, now: Instant, enabled: bool) -> Task<Message> {
         self.motion.volume_tick(now);
+        self.finish_menu_transition(now);
         if enabled {
             let tap = self.tap.as_deref().filter(|_| self.player.playing);
             self.spectrum.frame(tap, now);
@@ -2284,12 +2295,16 @@ impl Library {
                 self.collection_view(covers, turn, moment.now)
             }
         };
+        let wave = self.stack.is_empty() && self.section == Section::Wave;
         let panel = container(super::appear(content, moment.page))
             .width(Length::Fill)
             .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: (!wave).then(|| theme::surface_1().into()),
+                border: Border::default().rounded(PAGE_RADIUS),
+                ..container::Style::default()
+            })
             .clip(true);
-        // Меню во всю высоту слева, справа раздел и под ним плеер. Фон везде
-        // чёрный, части разделены тонкими линиями.
         let sidebar = if collapsed {
             SIDEBAR_COLLAPSED
         } else {
@@ -2300,8 +2315,11 @@ impl Library {
             None => panel.into(),
         };
         let right = column![
-            page,
-            widgets::divider(),
+            container(page)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(Padding::default().right(PAGE_GAP)),
+            Space::new().height(1),
             self.player_bar(
                 covers,
                 compact,
@@ -2315,7 +2333,6 @@ impl Library {
         .width(Length::Fill);
         row![
             self.sidebar(moment.sidebar, self.pixel_scale(prefs), moment.now),
-            widgets::vertical_divider(),
             right
         ]
         .height(Length::Fill)
@@ -2523,7 +2540,7 @@ impl Library {
             .center_y(48);
         let brand: Element<'_, App> = if compact {
             hover(
-                container(widgets::logo(28.0))
+                container(widgets::logo(34.0))
                     .center_x(Length::Fill)
                     .height(48)
                     .center_y(48),
@@ -2532,7 +2549,7 @@ impl Library {
         } else {
             hover(
                 row![
-                    widgets::logo(28.0),
+                    widgets::logo(34.0),
                     theme::line(super::APP_NAME, Style::Headline, theme::text_primary()),
                 ]
                 .spacing(10)
@@ -2596,8 +2613,8 @@ impl Library {
             menu_index(self.section, stats_visible),
             self.nav_glide.map(|(_, started)| started),
             glide,
-            theme::surface_3(),
-            widgets::RADIUS_M,
+            theme::surface_2(),
+            NAV_RADIUS,
         );
         let menu = scrollable(scroll::at_least(menu, height))
             .direction(scrollable::Direction::Vertical(
@@ -2630,6 +2647,7 @@ impl Library {
     /// Идёт ли переход внутри главного окна.
     pub fn transitioning(&self, now: Instant) -> bool {
         self.motion.running(now)
+            || self.menu_transitioning(now)
             || self.together_animating(now)
             || self.wave_menu_running(now)
             || self.lyrics_transitioning(now)
@@ -2758,7 +2776,7 @@ impl Library {
                     )
                 } else {
                     column![
-                        container(list_header()).padding(Padding {
+                        container(list_header(self.panel_width)).padding(Padding {
                             top: 20.0,
                             right: PAGE_SIDE,
                             bottom: 0.0,
@@ -2837,7 +2855,7 @@ impl Library {
                     motion.cover_from.as_ref(),
                     anim::progress(&motion.cover_fade, now),
                     56.0,
-                    8.0,
+                    13.0,
                 ),
                 track.display_title(),
                 track.artists_text(),
@@ -2846,7 +2864,7 @@ impl Library {
                 container(center(icon(Icon::Empty, 24.0, theme::text_secondary())))
                     .width(56)
                     .height(56)
-                    .style(|_| surface_2(8.0))
+                    .style(|_| surface_2(13.0))
                     .into(),
                 "Ничего не играет".to_owned(),
                 "Выберите трек в списке".to_owned(),
@@ -2861,7 +2879,7 @@ impl Library {
                 .height(56)
                 .style(|_| container::Style {
                     background: Some(theme::alpha(theme::bg(), 0.5).into()),
-                    border: Border::default().rounded(8.0),
+                    border: Border::default().rounded(13.0),
                     ..container::Style::default()
                 });
             let cover = widgets::with_tooltip(
@@ -3201,16 +3219,33 @@ impl Library {
             let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA);
             iced::widget::stack![
                 container(visualizer::bars(self.spectrum.levels(), color))
-                    .padding(Padding {
-                        top: 14.0,
-                        ..Padding::ZERO
+                    .padding(if fullscreen {
+                        Padding::default().top(14)
+                    } else {
+                        Padding::default().top(18).bottom(6).left(20).right(28)
                     })
-                    .height(88),
+                    .height(PLAYER_HEIGHT),
                 bar
             ]
             .into()
         } else {
             bar.into()
+        };
+        // Подложка с полями не двигает кнопки и область колеса. Громкость
+        // и её панель привязаны к тому же правому краю, что и на полном экране.
+        let bar = if fullscreen {
+            bar
+        } else {
+            let plate = container(widgets::block(
+                Length::Fill,
+                Length::Fill,
+                theme::surface_2(),
+                widgets::RADIUS_XL,
+            ))
+            .padding(Padding::default().right(PAGE_GAP).top(6).bottom(6))
+            .width(Length::Fill)
+            .height(PLAYER_HEIGHT);
+            iced::widget::stack![plate, bar].into()
         };
         // Колесо мыши над плеером меняет громкость.
         mouse_area(bar)
@@ -3232,8 +3267,8 @@ impl Library {
     /// положение не зависит от ширины окна и масштаба (координаты логические).
     /// `None` — панель спрятана и ничего не перекрывает.
     pub fn volume_panel(&self, now: Instant) -> Option<Element<'_, App>> {
-        let shown = anim::progress(&self.motion.volume_panel, now);
-        if shown <= 0.0 {
+        let frame = anim::Popover::at(&self.motion.volume_panel, now);
+        if !frame.visible() {
             return None;
         }
         let player = &self.player;
@@ -3265,7 +3300,7 @@ impl Library {
                     border_color: Color::TRANSPARENT,
                 },
             });
-        let card = container(
+        let content = anim::motion(
             column![
                 theme::line(
                     format!("{percent}%"),
@@ -3277,26 +3312,18 @@ impl Library {
             .spacing(12)
             .align_x(Alignment::Center),
         )
-        .width(VOLUME_PANEL_WIDTH)
-        .height(VOLUME_PANEL_HEIGHT)
-        .padding([16.0, 0.0])
-        .center_x(VOLUME_PANEL_WIDTH)
-        .style(|_| container::Style {
-            background: Some(theme::surface_2().into()),
-            border: Border::default()
-                .rounded(VOLUME_PANEL_WIDTH / 2.0)
-                .width(1)
-                .color(theme::border()),
-            shadow: widgets::popover_shadow(),
-            ..container::Style::default()
-        });
-        // Появление: поднимается на несколько пикселей, чуть растёт и
-        // проступает из фона.
-        let hidden = 1.0 - shown;
+        .reveal(theme::surface_2(), frame.content);
+        let card = container(content)
+            .width(VOLUME_PANEL_WIDTH)
+            .height(VOLUME_PANEL_HEIGHT)
+            .padding([16.0, 0.0])
+            .center_x(VOLUME_PANEL_WIDTH)
+            .style(move |_| widgets::popover_card(frame.shell, VOLUME_PANEL_WIDTH / 2.0));
+        // Панель растёт вверх от значка. Область захвата ползунка неподвижна.
+        let shrink = 0.12 * (1.0 - frame.motion);
         let card = anim::motion(card)
-            .offset(0.0, 8.0 * hidden)
-            .scale(0.94 + 0.06 * shown)
-            .veil(theme::alpha(theme::bg(), hidden), VOLUME_PANEL_WIDTH / 2.0);
+            .offset(0.0, VOLUME_PANEL_HEIGHT * shrink / 2.0)
+            .scale(1.0 - shrink);
         // Прозрачная полоса под панелью закрывает зазор до значка: курсор
         // идёт со значка на панель, не покидая общую область.
         let region = column![card, Space::new().height(VOLUME_PANEL_GAP)];
@@ -3585,7 +3612,7 @@ fn nav_item<'a>(section: Section, selected: bool, active: f32, compact: bool) ->
                     (false, button::Status::Pressed) => Some(theme::surface_3().into()),
                     _ => None,
                 },
-                border: Border::default().rounded(widgets::RADIUS_M),
+                border: Border::default().rounded(NAV_RADIUS),
                 ..button::Style::default()
             })
             .on_press(Lib(Message::Nav(section)))
@@ -3598,7 +3625,7 @@ fn nav_item<'a>(section: Section, selected: bool, active: f32, compact: bool) ->
             hover(make(false), make(true)),
             theme::clear(theme::surface_2()),
             theme::surface_2(),
-            widgets::RADIUS_M,
+            NAV_RADIUS,
         )
         .into()
     };
@@ -3653,7 +3680,7 @@ fn liked_header<'a>(tracks: &'a [Track], actions: Option<bool>) -> Element<'a, A
 /// Уже этой ширины плитка шапки «Мне нравится» мельче.
 const LIKED_NARROW: f32 = 560.0;
 /// Плитка в узкой шапке.
-const LIKED_TILE_NARROW: f32 = 120.0;
+const LIKED_TILE_NARROW: f32 = 80.0;
 /// Уже этой ширины колонки с текстом заголовок мельче, а ещё уже — совсем
 /// небольшой: «Мне нравится» помещается в одну строку.
 const LIKED_HERO_MIN: f32 = 420.0;
@@ -3673,7 +3700,7 @@ fn liked_header_at<'a>(tracks: &[Track], actions: Option<bool>, width: f32) -> E
     let (side, heart) = if width < LIKED_NARROW {
         (LIKED_TILE_NARROW, 44.0)
     } else {
-        (HEADER_COVER, 64.0)
+        (HEADER_COVER, 52.0)
     };
     let room = width - side - 28.0;
     let hero = if room >= LIKED_HERO_MIN {
@@ -3689,7 +3716,7 @@ fn liked_header_at<'a>(tracks: &[Track], actions: Option<bool>, width: f32) -> E
         .height(side)
         .style(|_| container::Style {
             background: Some(theme::liked_tile()),
-            border: Border::default().rounded(12),
+            border: Border::default().rounded(24),
             shadow: widgets::cover_shadow(),
             ..container::Style::default()
         });
@@ -3746,36 +3773,60 @@ fn liked_header_at<'a>(tracks: &[Track], actions: Option<bool>, width: f32) -> E
 }
 
 /// Обложка или плитка в шапке коллекции.
-const HEADER_COVER: f32 = 176.0;
+const HEADER_COVER: f32 = 112.0;
 
-/// Колонки строки: номер 32, обложка 40, название, альбом 240, «нравится» 32,
-/// длительность 44 и кнопка «…» 32.
+/// В узком списке приоритет у названия и управления треком. Заголовок
+/// и строки используют одни и те же границы, в том числе с открытой очередью.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrackLayout {
+    Minimal,
+    Compact,
+    NoAlbum,
+    Full,
+}
+
+impl TrackLayout {
+    fn for_width(width: f32) -> Self {
+        if width < 392.0 {
+            Self::Minimal
+        } else if width < 500.0 {
+            Self::Compact
+        } else if width < 690.0 {
+            Self::NoAlbum
+        } else {
+            Self::Full
+        }
+    }
+}
+
 fn columns<'a>(
+    width: f32,
     index: Element<'a, App>,
     cover: Element<'a, App>,
     title: Element<'a, App>,
     album: Element<'a, App>,
     like: Element<'a, App>,
-    duration: Element<'a, App>,
-    more: Element<'a, App>,
+    (duration, more): (Element<'a, App>, Element<'a, App>),
 ) -> Element<'a, App> {
-    row![
-        container(index).center(32),
-        container(cover).width(40),
-        container(title).width(Length::Fill).clip(true),
-        container(album).width(240).clip(true),
-        container(like).center(32),
-        // Длительность и кнопка «…» вплотную: «…» не сдвигает вёрстку.
-        row![
-            container(duration).width(44).align_x(Alignment::End),
-            container(more).center(32),
-        ]
-        .spacing(4)
-        .align_y(Alignment::Center),
-    ]
-    .spacing(16)
-    .align_y(Alignment::Center)
-    .into()
+    let layout = TrackLayout::for_width(width);
+    let mut cells = row![container(index).center(32)];
+    if layout != TrackLayout::Minimal {
+        cells = cells.push(container(cover).width(40));
+    }
+    cells = cells.push(container(title).width(Length::FillPortion(3)).clip(true));
+    if layout == TrackLayout::Full {
+        cells = cells.push(container(album).width(Length::FillPortion(2)).clip(true));
+    }
+    let mut tail = row![].spacing(4).align_y(Alignment::Center);
+    if matches!(layout, TrackLayout::Full | TrackLayout::NoAlbum) {
+        tail = tail.push(container(duration).width(52).align_x(Alignment::End));
+    }
+    cells
+        .push(container(like).center(32))
+        .push(tail.push(container(more).center(32)))
+        .spacing(if layout == TrackLayout::Full { 16 } else { 6 })
+        .align_y(Alignment::Center)
+        .into()
 }
 
 /// Поле поиска: где оно, подсказка и высота.
@@ -3851,24 +3902,27 @@ fn search_field<'a>(
             border: Border {
                 color: theme::outline(),
                 width: 1.0,
-                radius: widgets::ROUND.into(),
+                radius: 16.0.into(),
             },
             ..container::Style::default()
         })
         .into()
 }
 
-fn list_header<'a>() -> Element<'a, App> {
+fn list_header<'a>(width: f32) -> Element<'a, App> {
     let caption = |text: &'a str| theme::line(text, Style::Caption, theme::text_tertiary());
     column![
         container(columns(
+            width,
             caption("#").into(),
             Space::new().into(),
             caption("НАЗВАНИЕ").into(),
             caption("АЛЬБОМ").into(),
             Space::new().into(),
-            icon(Icon::Clock, 16.0, theme::text_tertiary()).into(),
-            Space::new().into(),
+            (
+                icon(Icon::Clock, 16.0, theme::text_tertiary()).into(),
+                Space::new().into()
+            ),
         ))
         .height(36)
         .center_y(36)
@@ -4034,6 +4088,7 @@ fn skeleton<'a>(turn: f32) -> Element<'a, App> {
         let long = row_index % 3 != 1;
         rows = rows.push(
             container(columns(
+                f32::INFINITY,
                 bar(16.0, 10.0),
                 bar(40.0, 40.0),
                 column![
@@ -4044,8 +4099,7 @@ fn skeleton<'a>(turn: f32) -> Element<'a, App> {
                 .into(),
                 bar(if long { 160.0 } else { 120.0 }, 10.0),
                 Space::new().into(),
-                bar(32.0, 10.0),
-                Space::new().into(),
+                (bar(32.0, 10.0), Space::new().into()),
             ))
             .height(ROW)
             .center_y(ROW)
@@ -4060,7 +4114,7 @@ fn skeleton<'a>(turn: f32) -> Element<'a, App> {
     column![
         header,
         Space::new().height(20),
-        list_header(),
+        list_header(f32::INFINITY),
         Space::new().height(LIST_TOP),
         rows
     ]
@@ -4455,6 +4509,34 @@ mod tests {
             last = rank;
         }
         assert_eq!(last, 8);
+    }
+
+    #[test]
+    fn narrow_track_list_keeps_the_title_when_queue_opens() {
+        let mut library = test_library();
+        library.queue = Some(Queue::new(
+            ListKey::Liked,
+            Arc::new(vec![plain_track("1")]),
+            0,
+        ));
+        library.set_layout(960.0, SIDEBAR);
+        assert_eq!(
+            TrackLayout::for_width(library.panel_width),
+            TrackLayout::Full
+        );
+        let _ = library.lyrics_msg(lyrics::Msg::ToggleQueue);
+        library.set_layout(960.0, SIDEBAR);
+        assert_eq!(
+            TrackLayout::for_width(library.panel_width),
+            TrackLayout::Minimal
+        );
+        assert!(library.panel_width - 2.0 * PAGE_SIDE - 24.0 - 3.0 * (32.0 + 6.0) >= 120.0);
+        assert!(library.close_lyrics());
+        library.set_layout(960.0, SIDEBAR);
+        assert_eq!(
+            TrackLayout::for_width(library.panel_width),
+            TrackLayout::Full
+        );
     }
 
     #[test]

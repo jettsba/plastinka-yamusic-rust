@@ -418,10 +418,15 @@ impl Library {
         );
         Some(
             row![
-                widgets::vertical_divider(),
+                Space::new().width(super::PAGE_GAP * shown),
                 container(inner)
                     .width(Length::Fixed(PANEL_WIDTH * shown))
                     .height(Length::Fill)
+                    .style(|_| container::Style {
+                        background: Some(theme::surface_1().into()),
+                        border: iced::Border::default().rounded(super::PAGE_RADIUS),
+                        ..container::Style::default()
+                    })
                     .clip(true),
             ]
             .height(Length::Fill)

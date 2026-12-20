@@ -501,6 +501,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for NavHighlight<'_, Messag
                 },
                 self.color,
             );
+            // Маркер следует за подсветкой при переходе и сворачивании меню.
+            renderer.fill_quad(
+                Quad {
+                    bounds: Rectangle {
+                        x: drawn.x - 10.0,
+                        y: drawn.center_y() - 9.0,
+                        width: 3.0,
+                        height: 18.0,
+                    },
+                    border: Border::default().rounded(2),
+                    ..Quad::default()
+                },
+                theme::accent(),
+            );
         }
         if let Some(child) = tree.children.first() {
             self.content

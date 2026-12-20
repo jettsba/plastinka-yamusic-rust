@@ -784,6 +784,7 @@ impl Library {
                 track,
                 covers,
                 Flags {
+                    width: self.panel_width,
                     art,
                     current,
                     playing: self.player.playing,
@@ -810,6 +811,8 @@ impl Library {
         // Фон строки проявляется плавно; выбранная строка подсвечена всегда.
         let (idle, hovered) = if selected {
             (theme::surface_3(), theme::surface_3())
+        } else if current {
+            (theme::surface_2(), theme::surface_3())
         } else {
             (theme::clear(theme::surface_2()), theme::surface_2())
         };
@@ -817,7 +820,7 @@ impl Library {
             anim::swap(make(false), make(true)),
             idle,
             hovered,
-            widgets::RADIUS_M,
+            super::NAV_RADIUS,
         ))
         .on_press(Lib(Message::Select(key.clone(), index)))
         .on_double_click(Lib(Message::PlayFrom(key.clone(), index)))
@@ -1052,7 +1055,7 @@ impl Library {
             Space::new().height(BACK_GAP),
             container(header).height(HEADER),
             Space::new().height(HEADER_GAP),
-            list_header(),
+            list_header(self.panel_width),
         ];
         if tracks.is_empty() {
             return column![
@@ -1210,7 +1213,7 @@ impl Library {
                 .height(TRACKS_HEADER)
                 .center_y(TRACKS_HEADER),
             Space::new().height(HEADER_GAP),
-            list_header(),
+            list_header(self.panel_width),
         ];
         let tracks = &paged.items;
         let error = paged.error.as_deref();
@@ -1643,7 +1646,7 @@ impl Library {
                     Err(element) => return element,
                 };
                 let key = ListKey::SearchTracks(search.generation);
-                let top = column![].extend(note).push(list_header());
+                let top = column![].extend(note).push(list_header(self.panel_width));
                 let tracks = &paged.items;
                 let error = paged.error.as_deref();
                 self.scroller(self.body(), Some(top.into()), move |index| {
@@ -2081,6 +2084,7 @@ fn album_link<'a>(track: &'a Track, color: Color) -> Element<'a, App> {
 /// Состояние строки трека.
 #[derive(Clone, Copy)]
 struct Flags<'a> {
+    width: f32,
     /// Трек, чья обложка в строке.
     art: &'a Track,
     current: bool,
@@ -2134,9 +2138,9 @@ fn track_cells<'a>(
             _ => theme::line(number.to_string(), Style::Secondary, theme::text_tertiary()).into(),
         };
     let cover = if available {
-        widgets::cover(super::cover_art(covers, flags.art), 40.0, widgets::RADIUS_S)
+        widgets::cover(super::cover_art(covers, flags.art), 40.0, widgets::RADIUS_M)
     } else {
-        widgets::block(40, 40, theme::surface_3(), widgets::RADIUS_S)
+        widgets::block(40, 40, theme::surface_3(), widgets::RADIUS_M)
     };
     // Метки плагинов — перед названием: длинное название их не вытеснит.
     let mut name = row![].spacing(6).align_y(Alignment::Center);
@@ -2204,13 +2208,13 @@ fn track_cells<'a>(
         Space::new().into()
     };
     let cells = super::columns(
+        flags.width,
         index_cell,
         cover,
         title.into(),
         album_link(track, other_color),
         like,
-        duration.into(),
-        more,
+        (duration.into(), more),
     );
     if available {
         cells

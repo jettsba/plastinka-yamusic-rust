@@ -906,7 +906,7 @@ impl Library {
         if self.replace.take().is_some() || self.tm.dialog.take().is_some() {
             return true;
         }
-        self.menu.take().is_some()
+        self.close_track_menu()
             || self.close_sound_panel()
             || self.close_together_panel()
             || self.close_wave_menu()
@@ -916,6 +916,7 @@ impl Library {
     /// спиннеров.
     pub fn overlay<'a>(
         &'a self,
+        now: iced::time::Instant,
         window: Size,
         covers: &'a Covers,
         turn: f32,
@@ -923,7 +924,7 @@ impl Library {
         if let Some(replace) = &self.replace {
             return Some(self.replace_view(replace));
         }
-        self.track_menu_overlay(window, covers, turn)
+        self.track_menu_overlay(now, window, covers, turn)
     }
 
     fn replace_view<'a>(&'a self, replace: &'a Replace) -> Element<'a, App> {
