@@ -85,9 +85,32 @@ cargo test
 | `plastinka-linux-x86_64.deb` | `ubuntu:22.04`, job `deb-package` | `dpkg-deb`, `DEBIAN/control` пишется в workflow | `apt-get install` в `ubuntu:22.04`, `ubuntu:24.04`, `debian:12` (job `deb-check`), запуск, `dpkg -r` |
 | `plastinka-linux-x86_64.rpm` | `fedora:latest`, job `rpm-package` | `rpmbuild`, `packaging/rpm/plastinka.spec` (перепаковка готового бинарника, без strip) | `dnf install` в чистом `fedora` (job `rpm-check`), запуск, `rpm -e` |
 
+Там же job `steam-deck-plugin` собирает плагин Steam Deck
+(`plastinka-steam-deck.zip`): проверяет панель и запуск плеера, упаковывает
+тот же бинарник через `packaging/decky/build.py` и запускает плеер из архива.
+
 Рядом с каждым файлом лежит `.sha256`. Имена постоянные, без версии: на них
 ссылается документация (`releases/latest/download/…`). openSUSE не целимся:
 там другие имена пакетов с библиотеками.
+
+
+## Плагин Steam Deck
+
+Плагин в `packaging/decky`: `main.py` запускает `Plastinka deck` и передаёт
+сообщения, `index.js` рисует панель. Панель — обычный модуль без сборщика и
+npm: React и элементы Steam даёт Decky. Формат сообщений —
+[PROTOCOL.md](../packaging/decky/PROTOCOL.md).
+
+```sh
+python3 -m unittest discover -s packaging/decky/tests
+node --test packaging/decky/tests/index.test.mjs
+# Архив собирается в Linux (программа нужна для Linux x86_64):
+cargo build --release
+python3 packaging/decky/build.py target/release/Plastinka plastinka-steam-deck.zip
+```
+
+Готовый zip без релиза: `gh workflow run build-linux.yml --ref <ветка>`,
+артефакт `plastinka-steam-deck`.
 
 
 ## Тестовые сценарии
@@ -112,6 +135,7 @@ cargo test
 | Установка через менеджер пакетов | `PLASTINKA_TEST_MANAGED=winget`, `scoop` или `system`: установка считается управляемой, хотя на деле это обычный exe. В «Настройки → Обновления» вместо переключателя автообновления строка с командой обновления; автопроверка не идёт, кнопка «Обновить» не заменяет файл. Ничего не сохраняется. Без хука путь разбирается по `current_exe` (`cargo test managed` проверяет разбор путей) |
 | Трей, один экземпляр, автозапуск | Тестовые хуки (`PLASTINKA_TEST_TOKEN`) отделяют окно агента от настоящего: блокировка `instance-test.lock`, канал `plastinka-<пользователь>-test` (в Unix `plastinka-test.sock`), а переключатель «Запускать вместе с системой» меняет только состояние в окне: реестр, `~/.config/autostart` и LaunchAgents не трогаются. Значок в трее создаётся и с хуками. Проверка руками (Windows): закрыть окно крестиком — оно скрывается, значок остаётся, музыка играет; левая кнопка по значку возвращает окно; второй запуск `Plastinka.exe` показывает первое окно и сам выходит; «Выход» в меню закрывает всё; `Plastinka.exe --tray` — окна нет, только значок. Без трея (CachyOS в GNOME без расширения или без `StatusNotifierWatcher`) — крестик закрывает программу, строка в настройках неактивна. CachyOS (KDE): значок в системном лотке, пункты меню и подсказка с треком, окно после «Скрыть» открывается заново (Wayland); автозапуск создаёт `~/.config/autostart/Plastinka.desktop`, после перезахода запускается `Plastinka --tray`. macOS: значок в строке меню, крестик прячет окно, «Выход» и Cmd+Q закрывают |
 | Скачивание | главное окно с примерами (`PLASTINKA_TEST_LIKES=sample`, `PLASTINKA_TEST_STATUS=plus`), `PLASTINKA_TEST_STREAM=silence` (MP3), `silence-flac` (настоящий `.flac`) или `garbage` (ошибка формата) и `PLASTINKA_TEST_DOWNLOAD_DIR=<папка>` (только отладка: задаёт папку вместо `config.toml`, который с тестовыми хуками не читается и не пишется; без неё первый «Скачать» открывает выбор папки). Сценарии: «Скачать» в меню трека и «⋯» плеера; «Скачать всё» в «Мне нравится»; повтор — «Уже скачан»; отмена выбора папки; папка недоступна. Отмена: «Скачать всё» на длинном списке (с `PLASTINKA_TEST_STREAM=silence`), в «Настройки → Скачивание» нажать «Отменить»: тост «Скачивание отменено. Скачано N, пропущено K.», кнопка исчезла, в папке нет новых файлов после отмены и нет `*.part`; повторное «Скачать всё» считает с нуля; выход из аккаунта посреди пачки тоже прерывает скачивание. Логика без окна — `cargo test download` |
+| Плагин Steam Deck | Без приставки: `cargo run -- deck` с хуками `PLASTINKA_KEYRING_SERVICE=plastinka-test`, `PLASTINKA_TEST_TOKEN`, `PLASTINKA_TEST_STATUS=plus`, `PLASTINKA_TEST_LIKES=sample`, `PLASTINKA_TEST_CATALOG=sample`, `PLASTINKA_TEST_ROTOR=endless`, `PLASTINKA_TEST_STREAM=silence`; команды вводятся строками: `{"cmd":"wave"}`, `{"cmd":"section","name":"liked"}`, `{"cmd":"play","group":0,"index":0,"id":"29238706"}`. Конец ввода (Ctrl+Z и Enter, в Linux Ctrl+D) — выход. `PLASTINKA_TEST_STATUS=no-plus` — экран `paywall`, плеера нет. `HTTPS_PROXY=http://127.0.0.1:9` без `PLASTINKA_TEST_STATUS` — `problem` с обратным отсчётом. На приставке: установка из zip, вход по коду, музыка при закрытой шторке и в игре, «B» в списках, крестовина на ползунках, поиск с экранной клавиатурой, сон и пробуждение, перезагрузка (сохранился ли вход), обновление поверх. Логика — `cargo test deck` |
 | Недоступный трек и его копия | `PLASTINKA_TEST_UNAVAILABLE=<id>,<id>`: эти треки считаются недоступными (`available: false`), поэтому поиск копии можно проверить на любом аккаунте. Работает и с настоящим токеном, и с `PLASTINKA_TEST_TOKEN`. Пока хук задан, кэш копий `relink.json` не читается и не пишется, файл прослушиваний тоже не используется. Для «копии нет» взять трек без других релизов. С `HTTPS_PROXY=http://127.0.0.1:9` строка остаётся серой «Недоступен», поиск повторяется не раньше чем через минуту |
 | Последняя очередь | `PLASTINKA_TEST_QUEUE_FILE=<путь к queue.json>` (только отладочная сборка): снимок читается и пишется по этому пути, в том числе с `PLASTINKA_TEST_TOKEN` (иначе с тестовыми хуками файл не используется; настоящий `queue.json` в кэше не трогается). Окно с `PLASTINKA_KEYRING_SERVICE=plastinka-test`, `PLASTINKA_TEST_TOKEN`, `PLASTINKA_TEST_STATUS=plus`, `PLASTINKA_TEST_LIKES=sample`, `PLASTINKA_TEST_STREAM=silence` и этим хуком. Сценарий: включить трек, дать ему проиграть несколько секунд, поставить на паузу (файл появился, при игре обновляется раз в 12 с), закрыть окно и запустить снова: тот же трек на паузе на той же секунде, звука нет; Play продолжает с неё; «Следующий» идёт по очереди. Очередь из альбома, плейлиста или поиска и «Моя волна» (`PLASTINKA_TEST_START=wave` для запуска) восстанавливаются так же. Битый файл или файл не из Plastinka: окно открывается как обычно, очереди нет. С `PLASTINKA_TEST_START=play` восстановление очередь не затирает. `PLASTINKA_TEST_STATUS=no-plus` файл удаляет. Логика без окна: `cargo test queue_store` и `cargo test restore` |
 | Сердце исполнителя | Окно с `PLASTINKA_KEYRING_SERVICE=plastinka-test`, `PLASTINKA_TEST_TOKEN`, `PLASTINKA_TEST_STATUS=plus` и `PLASTINKA_TEST_CATALOG=sample`. Открыть страницу исполнителя: в шапке рядом с «Перемешать» появляется сердце (пока список «Вам понравились» грузится, его нет). Нажать: сердце закрашивается акцентом, исполнитель встаёт первым в «Исполнители → Вам понравились»; нажать ещё раз: сердце в контур, исполнитель исчезает из списка. С фальшивым токеном запрос в аккаунт не уходит (как у сердца трека), поэтому ответ «успех» всегда. «Нет сети» (`HTTPS_PROXY=http://127.0.0.1:9` без `PLASTINKA_TEST_CATALOG`, нужен свой вход): список не загрузился, на странице исполнителя сердца нет. Отказ сервиса и откат проверяются без окна: `cargo test artist` |

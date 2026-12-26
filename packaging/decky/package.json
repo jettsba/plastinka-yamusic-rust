@@ -1,0 +1,7 @@
+{
+  "name": "plastinka",
+  "description": "Неофициальный клиент Яндекс Музыки в шторке Steam Deck",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "repository": "https://github.com/welcomeforalone/plastinka-yamusic-rust"
+}
