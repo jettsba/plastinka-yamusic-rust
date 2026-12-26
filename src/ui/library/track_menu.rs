@@ -36,10 +36,10 @@ use crate::ui::{Failure, FailureKind, anim, scroll};
 
 /// Карточка меню: ширина, высота пункта, поля, строка с названием трека,
 /// разделитель (отступы 4 + линия 1 + 4).
-pub(super) const MENU_WIDTH: f32 = 280.0;
-const MENU_ITEM: f32 = 36.0;
-const MENU_PAD: f32 = 6.0;
-const MENU_TITLE: f32 = 40.0;
+pub(super) const MENU_WIDTH: f32 = 288.0;
+const MENU_ITEM: f32 = 34.0;
+const MENU_PAD: f32 = 8.0;
+const MENU_TITLE: f32 = 60.0;
 const MENU_SEPARATOR: f32 = 9.0;
 /// Отступ меню и диалогов от края окна.
 const EDGE: f32 = 8.0;
@@ -341,10 +341,28 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    fn anchor(self, at: Point) -> Point {
-        let x = (at.x - self.x).clamp(0.0, MENU_WIDTH);
-        let y = (at.y - self.y).clamp(0.0, self.height);
-        Point::new(x - MENU_WIDTH / 2.0, y - self.height / 2.0)
+    /// Кнопка плеера остаётся видна даже в низком окне. Высота списка
+    /// ограничена сверху, а нижняя кромка не прыгает при смене страницы.
+    fn above_player(at: Point, content: f32, window: Size) -> Self {
+        let bottom = window.height - super::PLAYER_HEIGHT - EDGE;
+        let height = content.min((bottom - EDGE).max(MENU_TITLE + MENU_ITEM + 2.0 * MENU_PAD));
+        let x = (at.x - MENU_WIDTH / 2.0)
+            .min(window.width - MENU_WIDTH - EDGE)
+            .max(EDGE);
+        Self {
+            x,
+            y: (bottom - height).max(EDGE),
+            height,
+        }
+    }
+
+    fn slide(self, at: Point, motion: f32) -> f32 {
+        let distance = 7.0 * (1.0 - motion);
+        if at.y >= self.y + self.height / 2.0 {
+            distance
+        } else {
+            -distance
+        }
     }
 }
 
@@ -519,7 +537,7 @@ impl Library {
         self.menu = Some(Menu {
             track,
             at: self.pointer,
-            reveal: anim::popover(false).go(true, Instant::now()),
+            reveal: anim::menu().go(true, Instant::now()),
             origin,
             page: Page::Main,
         });
@@ -1206,10 +1224,16 @@ impl Library {
         }
         self.menu
             .as_ref()
-            .map(|menu| self.menu_view(menu, window, now))
+            .map(|menu| self.menu_view(menu, window, now, covers))
     }
 
-    fn menu_view<'a>(&'a self, menu: &'a Menu, window: Size, now: Instant) -> Element<'a, App> {
+    fn menu_view<'a>(
+        &'a self,
+        menu: &'a Menu,
+        window: Size,
+        now: Instant,
+        covers: &'a Covers,
+    ) -> Element<'a, App> {
         let track = &menu.track;
         let shown = self.shown(track);
         let facts = self.menu_facts(track);
@@ -1218,27 +1242,56 @@ impl Library {
             Page::Share => share_entries(&facts),
         };
         let content = MENU_TITLE + entries_height(&entries) + 2.0 * MENU_PAD;
-        let frame = frame(menu.at, content, window);
+        let frame = if menu.origin.is_none() {
+            Frame::above_player(menu.at, content, window)
+        } else {
+            frame(menu.at, content, window)
+        };
         let items: Vec<Element<'a, App>> = entries
             .iter()
             .map(|entry| match entry {
                 Entry::Slot(slot) => self.slot_view(menu, slot),
                 Entry::Separator => container(widgets::divider())
-                    .padding([4, 0])
+                    .padding([4, 10])
                     .width(Length::Fill)
                     .into(),
             })
             .collect();
-        let title = container(theme::line(
-            format!("{} — {}", shown.artists_text(), shown.display_title()),
-            Style::Caption,
-            theme::text_tertiary(),
-        ))
-        .height(MENU_TITLE)
-        .center_y(MENU_TITLE)
-        .width(Length::Fill)
-        .padding([0.0, 12.0])
-        .clip(true);
+        let art = if menu.origin.is_none() {
+            super::player_art(covers, shown)
+        } else {
+            super::cover_art(covers, self.art_track(track))
+        };
+        let title = column![
+            container(
+                row![
+                    widgets::cover(art, 40.0, widgets::RADIUS_M),
+                    container(
+                        column![
+                            theme::line(
+                                shown.display_title(),
+                                Style::BodyStrong,
+                                theme::text_primary()
+                            ),
+                            theme::line(
+                                shown.artists_text(),
+                                Style::Caption,
+                                theme::text_secondary()
+                            ),
+                        ]
+                        .spacing(2)
+                    )
+                    .width(Length::Fill)
+                    .clip(true)
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+            )
+            .padding([0, 8])
+            .center_y(MENU_TITLE - 6.0)
+            .width(Length::Fill),
+            container(widgets::divider()).padding([0, 8]).height(6),
+        ];
         let list = scroll::smooth(
             scrollable(column(items).width(Length::Fill))
                 .height(Length::Fill)
@@ -1250,20 +1303,15 @@ impl Library {
                 ))
                 .style(scroll::thin),
         );
-        // Ближний к указателю край остаётся на месте и при раскрытии вверх.
-        let motion = anim::Popover::at(&menu.reveal, now);
+        let motion = anim::Popover::menu_at(&menu.reveal, now);
         let content = anim::motion(column![title, list].width(Length::Fill))
             .reveal(theme::surface_2(), motion.content);
         let card = container(content)
             .width(MENU_WIDTH)
             .height(frame.height)
             .padding(MENU_PAD)
-            .style(move |_| widgets::popover_card(motion.shell, widgets::RADIUS_XL));
-        let shrink = 0.08 * (1.0 - motion.motion);
-        let anchor = frame.anchor(menu.at);
-        let card = anim::motion(card)
-            .scale(1.0 - shrink)
-            .offset(anchor.x * shrink, anchor.y * shrink);
+            .style(move |_| widgets::menu_card(motion));
+        let card = anim::motion(card).offset(0.0, frame.slide(menu.at, motion.motion));
         let placed = container(opaque(card))
             .padding(Padding {
                 top: frame.y,
@@ -1722,11 +1770,20 @@ fn field_style(_: &iced::Theme, _: text_input::Status) -> text_input::Style {
 
 /// Пункт меню: значок слева, подпись, шеврон справа у пунктов-страниц.
 fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element<'a, App> {
+    let glyph = match name {
+        Icon::HeartFilled | Icon::Wave | Icon::Radio => theme::accent(),
+        _ => theme::text_secondary(),
+    };
     let mut content = row![
-        icon(name, 16.0, theme::text_secondary()),
-        container(theme::line(caption, Style::Body, theme::text_primary())).width(Length::Fill),
+        icon(name, 17.0, glyph),
+        container(theme::line(
+            caption,
+            Style::Secondary,
+            theme::text_primary()
+        ))
+        .width(Length::Fill),
     ]
-    .spacing(12)
+    .spacing(10)
     .align_y(Alignment::Center);
     if submenu {
         content = content.push(icon(Icon::ChevronRight, 16.0, theme::text_tertiary()));
@@ -1735,13 +1792,13 @@ fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element
     let item = button(container(content).center_y(Length::Fill).clip(true))
         .width(Length::Fill)
         .height(MENU_ITEM)
-        .padding([0, 12])
+        .padding([0, 10])
         .style(|_, status| button::Style {
             background: match status {
                 button::Status::Pressed => Some(theme::surface_4().into()),
                 _ => None,
             },
-            border: Border::default().rounded(widgets::RADIUS_S),
+            border: Border::default().rounded(widgets::RADIUS_M),
             ..button::Style::default()
         })
         .on_press(message);
@@ -1749,7 +1806,7 @@ fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element
         item,
         theme::clear(theme::surface_3()),
         theme::surface_3(),
-        widgets::RADIUS_S,
+        widgets::RADIUS_M,
     )
     .into()
 }
@@ -2027,15 +2084,20 @@ mod tests {
     }
 
     #[test]
-    fn menu_animation_starts_at_the_pressed_edge() {
-        let window = Size::new(1280.0, 800.0);
-        let at = Point::new(1028.0, 755.0);
-        let card = frame(at, 560.0, window);
-        let origin = card.anchor(at);
-        assert_eq!(origin.y, card.height / 2.0);
-        assert_eq!(card.x + MENU_WIDTH / 2.0 + origin.x, at.x);
-        let top = Point::new(40.0, 40.0);
-        assert_eq!(frame(top, 560.0, window).anchor(top).y, -280.0);
+    fn player_menu_keeps_its_bottom_above_controls() {
+        for window in [Size::new(1280.0, 800.0), Size::new(480.0, 300.0)] {
+            let at = Point::new(window.width - 120.0, window.height - 45.0);
+            let main = Frame::above_player(at, 610.0, window);
+            let share = Frame::above_player(at, 188.0, window);
+            assert_eq!(main.y + main.height, share.y + share.height);
+            assert_eq!(main.x, share.x);
+            assert!(main.y >= EDGE && main.x + MENU_WIDTH <= window.width - EDGE);
+            assert!(
+                main.y + main.height + main.slide(at, 0.0)
+                    < window.height - super::super::PLAYER_HEIGHT
+            );
+            assert_eq!(main.slide(at, 1.0), 0.0);
+        }
     }
 
     #[test]

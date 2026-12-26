@@ -1702,7 +1702,7 @@ impl App {
             }
             Message::BigCoverLoaded(uri, big) => {
                 self.covers.big_finished(uri, big);
-                // Среднее по обложке может поменять цвет волны.
+                // Оттенок обложки заменяет предварительный цвет из метаданных.
                 if let Screen::Main(library) = &mut self.screen {
                     library.sync_wave_tint(&self.covers, Instant::now());
                 }
@@ -2942,9 +2942,8 @@ impl App {
             if let Some(dialog) = library.together_pairing_dialog() {
                 layers = layers.push(dialog);
             }
-            let scale = (self.prefs.scale as f32 / 100.0).max(0.1);
-            let window_size = Size::new(self.size.width / scale, self.size.height / scale);
-            if let Some(menu) = library.wave_menu(self.now, window_size, self.moment().sidebar) {
+            // Размер в единицах раскладки уже учитывает масштаб iced.
+            if let Some(menu) = library.wave_menu(self.now, self.size, self.moment().sidebar) {
                 layers = layers.push(menu);
             }
             if let Some(overlay) = library.overlay(self.now, self.size, &self.covers, self.turn()) {

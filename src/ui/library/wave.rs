@@ -8,12 +8,11 @@
 //! — `docs/api/stage-8.md`.
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
-use iced::gradient::Linear;
 use iced::widget::{Space, button, center, column, container, row, stack};
-use iced::{Alignment, Background, Border, Color, Degrees, Element, Length, Task, mouse};
+use iced::{Alignment, Border, Color, Element, Length, Task, mouse};
 
 use super::super::anim;
 use super::super::covers::Covers;
@@ -27,7 +26,7 @@ use super::super::visualizer;
 use super::super::widgets::{self, Kind, Size};
 use super::{
     App, Effect, Failure, FailureKind, Lib, Library, Message, Section, browse, crossfade_cover,
-    fill, plugins, quality_badge, sentence, state_block,
+    plugins, quality_badge, sentence, state_block,
 };
 use crate::api::{
     self, Activity, Diversity, Language, Mood, QUEUE_LEN, Track, WaveBatch, WaveColors, WaveEvent,
@@ -63,47 +62,36 @@ const PULSE_SCALE: f32 = 0.06;
 /// Смена цвета волны (трек, включение плагина).
 const TINT_FADE: Duration = Duration::from_millis(300);
 
-/// Свет и тень поверх цвета волны. Одна маленькая маска на все треки
-/// и темы: при смене цвета не создаём текстуру размером с окно.
-fn wave_light() -> iced::widget::image::Handle {
-    use iced::widget::image::Handle;
-    static LIGHT: OnceLock<Handle> = OnceLock::new();
-    LIGHT
-        .get_or_init(|| {
-            const W: u16 = 256;
-            const H: u16 = 160;
-            let mut pixels = Vec::with_capacity(usize::from(W) * usize::from(H) * 4);
-            for y in 0..H {
-                let v = f32::from(y) / f32::from(H);
-                for x in 0..W {
-                    let u = f32::from(x) / f32::from(W);
-                    let dx = u - 0.5;
-                    let dy = v - 0.39;
-                    let glow = (-10.0 * dx * dx - 14.0 * dy * dy).exp();
-                    let strand = |distance: f32| {
-                        0.21 * (-65.0 * distance.abs()).exp() + 0.24 * (-8.0 * distance.abs()).exp()
-                    };
-                    let first = strand(dy + 0.76 * dx - 0.105 * (10.0 * dx).sin());
-                    let second = strand(dy - 0.54 * dx + 0.095 * (11.0 * dx).sin());
-                    let light = (first + second * 0.58 + glow * 0.34) * (1.0 - 3.6 * dx * dx);
-                    let shade = 0.62 * (1.0 - glow);
-                    let color = Color::from_rgb(0.84, 0.91, 1.0);
-                    // К краям плавно затемняем цвет, сохраняя светлые нити.
-                    let light = light.min(0.68);
-                    let alpha = light + shade * (1.0 - light);
-                    let pixel = theme::mix(Color::BLACK, color, light / alpha.max(0.001));
-                    pixels.extend(theme::alpha(pixel, alpha).into_rgba8());
-                }
-            }
-            Handle::from_rgba(u32::from(W), u32::from(H), pixels)
-        })
-        .clone()
+/// Время накапливается только на видимых кадрах. После паузы и
+/// сворачивания нет скачка на всё пропущенное время.
+#[derive(Default)]
+struct Flow {
+    last: Option<Instant>,
+    elapsed: Duration,
+    pulse: f32,
+}
+
+impl Flow {
+    fn advance(&mut self, now: Instant, moving: bool, energy: f32) {
+        if !moving {
+            self.last = None;
+            return;
+        }
+        let Some(last) = self.last.replace(now) else {
+            return;
+        };
+        let dt = now
+            .saturating_duration_since(last)
+            .min(Duration::from_millis(64));
+        self.elapsed += dt;
+        self.pulse += (energy - self.pulse) * (1.0 - (-dt.as_secs_f32() * 5.0).exp());
+    }
 }
 
 /// При малой высоте сначала уменьшается обложка вместе со спектром,
 /// чтобы управление оставалось под названием и не уходило за край.
 fn art_side(size: iced::Size) -> f32 {
-    let controls = if size.height < 480.0 { 236.0 } else { 278.0 };
+    let controls = if size.height < 480.0 { 244.0 } else { 286.0 };
     (size.height - controls).min(size.width).clamp(72.0, ART)
 }
 
@@ -413,6 +401,7 @@ pub(super) struct Wave {
     feedback: Feedback,
     /// От этого момента считается пульсация колец.
     started: Instant,
+    flow: Flow,
     /// Цвет экрана волны.
     tint: Tint,
     /// Откуда построена очередь, если играет не волна: подпись в таблетке.
@@ -470,11 +459,12 @@ impl Wave {
             tracker: Tracker::default(),
             feedback: Feedback::default(),
             started: Instant::now(),
+            flow: Flow::default(),
             tint: Tint::new(theme::accent()),
             source: String::new(),
             settings: WaveSettings::default(),
             seed: None,
-            menu: anim::popover(false),
+            menu: anim::menu(),
             stations: Stations::Idle,
         }
     }
@@ -505,20 +495,7 @@ fn screen_for(in_wave: bool, idle: bool, has_track: bool) -> Screen {
     }
 }
 
-/// Есть ли у трека волны свой цвет из ответа (цвета или оттенок): тогда
-/// большая обложка для VibeColorizer не нужна. Не волна — своего цвета нет.
-fn has_own_color(meta: Option<&Meta>) -> bool {
-    meta.is_some_and(|meta| {
-        meta.hue.is_some()
-            || meta
-                .colors
-                .as_ref()
-                .is_some_and(|colors| colors.accent.is_some() || colors.average.is_some())
-    })
-}
-
-/// Источники цвета для VibeColorizer: данные волны (если играет она) и
-/// средний цвет обложки (для любого трека).
+/// Метаданные нужны, когда обложка цвета не дала.
 fn vibe_sources(meta: Option<&Meta>, cover: Option<[u8; 3]>) -> vibe::Sources<'_> {
     let colors = meta.and_then(|meta| meta.colors.as_ref());
     vibe::Sources {
@@ -606,17 +583,22 @@ impl Library {
         self.wave.source = source_text(key, title.as_deref());
     }
 
-    /// Нужны ли кадры: кольца пульсируют, только пока экран волны виден.
+    /// Фон движется и при выключенном спектре, но не под полноэкранным плеером.
     pub(super) fn wave_animating(&self) -> bool {
-        if self.section != Section::Wave || !self.stack.is_empty() {
+        if self.section != Section::Wave || !self.stack.is_empty() || self.fullscreen.value() {
             return false;
         }
         match self.wave_screen() {
-            Screen::Wave => self.wave.waiting,
-            // Спектр под чужим треком идёт кадрами визуализатора.
-            Screen::Foreign => false,
+            Screen::Wave => self.wave.waiting || self.player.playing,
+            Screen::Foreign => self.player.playing,
             Screen::Start => matches!(self.wave.phase, Phase::Idle | Phase::Starting),
         }
+    }
+
+    pub(super) fn advance_wave(&mut self, now: Instant) {
+        let moving = self.wave_animating();
+        let energy = self.spectrum.levels().into_iter().take(16).sum::<f32>() / 16.0;
+        self.wave.flow.advance(now, moving, energy);
     }
 
     /// Цвет волны на экране в момент `now` (с плавным переходом).
@@ -637,9 +619,7 @@ impl Library {
         self.wave.items.get(self.queue.as_ref()?.current)
     }
 
-    /// Какого цвета должна быть волна: акцент, а с VibeColorizer — цвет
-    /// играющего трека из любого источника. У трека волны сначала цвета и
-    /// оттенок из ответа, у остальных — только среднее обложки.
+    /// При выключенном плагине всегда используется акцент темы.
     fn wave_target(&self, covers: &Covers) -> Color {
         let accent = theme::accent();
         if !self.plugins.vibe {
@@ -648,27 +628,32 @@ impl Library {
         let Some(track) = self.current_shown() else {
             return accent;
         };
-        let cover = covers.average(track.cover_uri.as_deref());
+        let cover = covers.dominant(track.cover_uri.as_deref());
         vibe::pick(vibe_sources(self.current_wave_meta(), cover)).unwrap_or(accent)
     }
 
     /// Обновляет цель перехода цвета. Зовётся после каждого сообщения окна
-    /// и когда загрузилась обложка.
+    /// и когда загрузилась обложка. Пока обложка трека ожидается, цвет
+    /// прежний: переход один, а не через цвет из метаданных.
     pub fn sync_wave_tint(&mut self, covers: &Covers, now: Instant) {
+        let waiting = self.plugins.vibe
+            && self
+                .current_shown()
+                .is_some_and(|track| covers.big_pending(track.cover_uri.as_deref()));
+        if waiting {
+            return;
+        }
         let target = self.wave_target(covers);
         self.wave.tint.retarget(target, now);
     }
 
-    /// Большая обложка играющего трека: для экрана волны (она на виду) и
-    /// для VibeColorizer, если своего цвета у трека нет (не волна или в
-    /// ответе волны нет ни цвета, ни оттенка).
+    /// Обложка нужна VibeColorizer и за пределами экрана волны.
     pub fn wave_cover(&self) -> Option<&str> {
         // На стартовом экране волны обложки не видно.
         let visible = self.section == Section::Wave
             && self.stack.is_empty()
             && self.wave_screen() != Screen::Start;
-        let needs_color = self.plugins.vibe && !has_own_color(self.current_wave_meta());
-        if !(visible || needs_color) {
+        if !(visible || self.plugins.vibe) {
             return None;
         }
         self.current_shown()?.cover_uri.as_deref()
@@ -1361,36 +1346,13 @@ impl Library {
                 ),
             }
         };
-        let tint = self.wave_color(now);
-        let dark = theme::current_tone() == theme::Tone::Dark;
-        let base = theme::surface_1();
-        let top = theme::mix(base, tint, if dark { 0.42 } else { 0.12 });
-        let middle = theme::mix(base, tint, if dark { 0.64 } else { 0.23 });
-        let backdrop = fill(move || container::Style {
-            background: Some(Background::Gradient(
-                Linear::new(Degrees(180.0))
-                    .add_stop(0.0, top)
-                    .add_stop(0.38, middle)
-                    .add_stop(0.76, theme::mix(base, tint, 0.06))
-                    .add_stop(1.0, base)
-                    .into(),
-            )),
-            border: Border::default().rounded(super::PAGE_RADIUS),
-            ..container::Style::default()
-        });
-        // Используем уже приходящие кадры спектра, без отдельного таймера.
-        let level = if visualizer && playing {
-            self.spectrum.levels().into_iter().fold(0.0_f32, f32::max)
-        } else {
-            0.0
-        };
-        let glow = iced::widget::image(wave_light())
-            .content_fit(iced::ContentFit::Fill)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .border_radius(super::PAGE_RADIUS)
-            .opacity(if dark { 0.85 + level * 0.12 } else { 0.16 });
-        let mut layers = stack![backdrop, glow, body];
+        let backdrop = visualizer::backdrop(
+            self.wave_color(now),
+            super::PAGE_RADIUS,
+            self.wave.flow.elapsed.as_secs_f32(),
+            self.wave.flow.pulse,
+        );
+        let mut layers = stack![backdrop, body];
         // Полноэкранный плеер: значок в правом верхнем углу.
         if playing {
             layers = layers.push(
@@ -1814,9 +1776,8 @@ impl Library {
         } else {
             source_pill(self.wave_label(), Some(Lib(Message::Wave(Msg::Menu))))
         };
-        center(
+        let details = center(
             column![
-                head,
                 art,
                 column![title, artists, tags]
                     .spacing(6)
@@ -1827,8 +1788,30 @@ impl Library {
             ]
             .spacing(if size.height < 480.0 { 4 } else { 10 })
             .align_x(Alignment::Center),
-        )
-        .into()
+        );
+        // Кнопка не меняет положение из-за высоты обложки и меток трека.
+        let mut layers = stack![column![
+            Space::new().height(HEAD_INSET + HEAD_HEIGHT),
+            details
+        ]];
+        // Под открытыми настройками приглушаем всю страницу, кроме кнопки:
+        // край затемнения совпадает с краем фона.
+        let shade = anim::Popover::menu_at(&self.wave.menu, now).motion;
+        if shade > 0.0 {
+            layers = layers.push(widgets::block(
+                Length::Fill,
+                Length::Fill,
+                theme::alpha(theme::bg(), 0.58 * shade),
+                super::PAGE_RADIUS,
+            ));
+        }
+        layers
+            .push(
+                container(head)
+                    .center_x(Length::Fill)
+                    .padding(iced::Padding::default().top(HEAD_INSET)),
+            )
+            .into()
     }
 }
 
@@ -1878,29 +1861,31 @@ fn source_pill<'a>(label: String, on_press: Option<App>) -> Element<'a, App> {
 }
 
 impl Library {
-    /// Меню настроек волны поверх окна: таблетки-переключатели по группам.
-    /// `None` — закрыто.
-    ///
-    /// Стоит по центру области контента: правее бокового меню (`sidebar`),
-    /// между заголовком окна и нижним плеером. Низкое окно — меню ниже не
-    /// становится, содержимое прокручивается внутри него (`window` — размер
-    /// окна в единицах раскладки).
+    /// Меню под кнопкой источника. В узкой панели смещаем его внутрь
+    /// окна, чтобы настройки оставались доступны и с открытой очередью.
     pub fn wave_menu(
         &self,
         now: Instant,
         window: iced::Size,
         sidebar: f32,
     ) -> Option<Element<'_, App>> {
-        let frame = anim::Popover::at(&self.wave.menu, now);
+        let frame = anim::Popover::menu_at(&self.wave.menu, now);
         if !frame.visible() || self.section != Section::Wave || !self.stack.is_empty() {
             return None;
         }
         let settings = &self.wave.settings;
         let pick = |pick: Pick| Lib(Message::Wave(Msg::Pick(pick)));
         let header = row![
+            container(icon(Icon::Wave, 20.0, theme::accent()))
+                .center(34)
+                .style(|_| container::Style {
+                    background: Some(theme::accent_soft().into()),
+                    border: Border::default().rounded(12),
+                    ..container::Style::default()
+                }),
             container(theme::line(
                 "Настройки волны",
-                Style::Title,
+                Style::Headline,
                 theme::text_primary()
             ))
             .width(Length::Fill),
@@ -1908,11 +1893,12 @@ impl Library {
                 Icon::Close,
                 Size::S,
                 false,
-                Some(Lib(Message::Wave(Msg::CloseMenu))),
+                Some(Lib(Message::Wave(Msg::CloseMenu)))
             ),
         ]
+        .spacing(10)
         .align_y(Alignment::Center);
-        let mut groups = column![].spacing(18);
+        let mut groups = column![].spacing(16);
         // Занятия — только если список получен.
         if let Stations::Ready(activities) = &self.wave.stations
             && !activities.is_empty()
@@ -1981,69 +1967,77 @@ impl Library {
         );
         let footer = row![
             container(theme::label(
-                "Смена настроек запускает новую волну",
+                "Выбор сразу запускает новую волну",
                 Style::Caption,
-                theme::text_tertiary(),
+                theme::text_secondary(),
             ))
             .width(Length::Fill),
             reset,
         ]
-        .spacing(12)
+        .spacing(10)
         .align_y(Alignment::Center);
-        let (top, bottom) = (TITLE_BAR + WAVE_MENU_MARGIN, PLAYER_BAR + WAVE_MENU_MARGIN);
-        let available = menu_height(window.height, top, bottom);
-        let groups = scroll::smooth(iced::widget::scrollable(groups).width(Length::Fill));
-        // Появление: карточка проступает из прозрачности, опускаясь на
-        // несколько пикселей и чуть вырастая, за ней — содержимое.
-        let content = anim::motion(column![header, groups, footer].spacing(18))
+        let (left, top, width, height) = menu_bounds(window, sidebar + self.panel_width / 2.0);
+        let groups = scroll::smooth(
+            iced::widget::scrollable(container(groups).padding(iced::Padding::default().right(6)))
+                .width(Length::Fill)
+                .direction(iced::widget::scrollable::Direction::Vertical(
+                    iced::widget::scrollable::Scrollbar::new()
+                        .width(4)
+                        .scroller_width(4),
+                ))
+                .style(scroll::thin),
+        );
+        let content = anim::motion(column![header, groups, widgets::divider(), footer].spacing(12))
             .reveal(theme::surface_2(), frame.content);
         let card = container(content)
-            .width(Length::Fill)
-            .max_width(WAVE_MENU_WIDTH)
-            .max_height(available)
-            .padding(20)
-            .style(move |_| widgets::popover_card(frame.shell, 16.0));
-        let hidden = 1.0 - frame.motion;
-        let card = anim::motion(iced::widget::opaque(card))
-            .offset(0.0, -12.0 * hidden)
-            .scale(0.97 + 0.03 * frame.motion);
+            .width(width)
+            .max_height(height)
+            .padding([14, 18])
+            .style(move |_| widgets::menu_card(frame));
+        let card =
+            anim::motion(iced::widget::opaque(card)).offset(0.0, -7.0 * (1.0 - frame.motion));
         let placed = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
-            .center_x(Length::Fill)
-            .center_y(Length::Fill)
-            .padding(iced::Padding {
-                top,
-                right: WAVE_MENU_MARGIN,
-                bottom,
-                left: sidebar + 1.0 + WAVE_MENU_MARGIN,
-            });
+            .padding(iced::Padding::default().top(top).left(left));
+        if !self.wave.menu.value() {
+            return Some(
+                stack![
+                    placed,
+                    iced::widget::opaque(Space::new().width(Length::Fill).height(Length::Fill))
+                ]
+                .into(),
+            );
+        }
         Some(iced::widget::opaque(
             iced::widget::mouse_area(placed).on_press(Lib(Message::Wave(Msg::CloseMenu))),
         ))
     }
 }
 
-/// Ширина карточки меню волны.
-const WAVE_MENU_WIDTH: f32 = 460.0;
-/// Отступ карточки от краёв области контента.
-const WAVE_MENU_MARGIN: f32 = 16.0;
-/// Высота заголовка окна и нижнего плеера (с линией): их меню не закрывает.
-const TITLE_BAR: f32 = 36.0;
-const PLAYER_BAR: f32 = super::PLAYER_HEIGHT + 1.0;
+/// Отступ таблетки источника от верха страницы и её высота.
+const HEAD_INSET: f32 = 12.0;
+const HEAD_HEIGHT: f32 = 32.0;
+const WAVE_MENU_WIDTH: f32 = 512.0;
+const WAVE_MENU_MARGIN: f32 = 10.0;
+const TITLE_BAR: f32 = crate::ui::gate::TITLE_BAR_HEIGHT;
 
-/// Наибольшая высота меню в окне высотой `window` при отступах `top` и
-/// `bottom`: не меньше разумного минимума, чтобы в очень низком окне меню не
-/// схлопнулось в ноль.
-fn menu_height(window: f32, top: f32, bottom: f32) -> f32 {
-    (window - top - bottom).max(160.0)
+fn menu_bounds(window: iced::Size, center: f32) -> (f32, f32, f32, f32) {
+    let margin = WAVE_MENU_MARGIN;
+    let width = (window.width - 2.0 * margin).clamp(1.0, WAVE_MENU_WIDTH);
+    let left = (center - width / 2.0).clamp(margin, (window.width - width - margin).max(margin));
+    let top = TITLE_BAR + HEAD_INSET + HEAD_HEIGHT + margin;
+    // При большом масштабе оставляем место хотя бы для одной строки выбора.
+    let room = (window.height - top - margin).max(1.0);
+    let height = (room - super::PLAYER_HEIGHT).max(228.0).min(room);
+    (left, top, width, height)
 }
 
 /// Группа таблеток с подписью.
 fn group<'a>(title: &'a str, pills: Vec<Element<'a, App>>) -> Element<'a, App> {
     column![
-        theme::line(title, Style::Caption, theme::text_tertiary()),
-        row(pills).spacing(8).wrap().vertical_spacing(8),
+        theme::line(title, Style::BodyStrong, theme::text_primary()),
+        row(pills).spacing(6).wrap().vertical_spacing(6),
     ]
     .spacing(8)
     .into()
@@ -2074,27 +2068,43 @@ fn choices<'a, T: Copy + PartialEq>(
 
 /// Таблетка-переключатель: выбранная — в цвете акцента.
 fn choice_pill<'a>(title: String, selected: bool, message: App) -> Element<'a, App> {
-    let pill = button(theme::line(
+    // Место под галочку берём из полей, чтобы выбор не менял перенос строк.
+    let mut label = row![].spacing(4).align_y(Alignment::Center);
+    if selected {
+        label = label.push(icon(Icon::Check, 14.0, theme::accent()));
+    }
+    let pill = button(label.push(theme::line(
         title,
         Style::CaptionStrong,
         if selected {
-            theme::on_accent()
+            theme::text_primary()
         } else {
             theme::text_secondary()
         },
-    ))
-    .padding([6, 14])
-    .style(move |_, status| button::Style {
-        background: Some(
-            match (selected, status) {
-                (true, _) => theme::accent(),
-                (false, button::Status::Hovered | button::Status::Pressed) => theme::surface_4(),
-                (false, _) => theme::surface_3(),
-            }
-            .into(),
-        ),
-        border: Border::default().rounded(widgets::ROUND),
-        ..button::Style::default()
+    )))
+    .padding([7, if selected { 6 } else { 15 }])
+    .style(move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        let background = if selected {
+            theme::mix(
+                theme::surface_2(),
+                theme::accent(),
+                if hovered { 0.27 } else { 0.16 },
+            )
+        } else if hovered {
+            theme::surface_4()
+        } else {
+            theme::surface_3()
+        };
+        button::Style {
+            background: Some(background.into()),
+            border: Border::default().rounded(12).width(1).color(if selected {
+                theme::alpha(theme::accent(), 0.55)
+            } else {
+                Color::TRANSPARENT
+            }),
+            ..button::Style::default()
+        }
     })
     .on_press(message);
     mouse_pointer(pill)
@@ -2113,10 +2123,10 @@ fn placeholder_pill<'a>(width: f32) -> Element<'a, App> {
         theme::text_secondary(),
     ))
     .width(width)
-    .padding([6, 14])
+    .padding([7, 12])
     .style(|_, _| button::Style {
         background: Some(theme::surface_3().into()),
-        border: Border::default().rounded(widgets::ROUND),
+        border: Border::default().rounded(12),
         ..button::Style::default()
     })
     .into()
@@ -2217,22 +2227,18 @@ mod tests {
     }
 
     #[test]
-    fn own_color_only_for_wave_tracks_with_data() {
-        // Не волна: своего цвета нет, нужна обложка.
-        assert!(!has_own_color(None));
-        assert!(!has_own_color(Some(&colored_meta(None, None))));
-        assert!(has_own_color(Some(&colored_meta(Some(10.0), None))));
-        assert!(has_own_color(Some(&colored_meta(None, Some("#FF0000")))));
-        // Не волна: цвет только из обложки.
+    fn vibe_prefers_cover_even_for_wave_tracks() {
         let sources = vibe_sources(None, Some([0, 0, 255]));
         assert_eq!(sources.accent, None);
         assert_eq!(sources.hue, None);
         assert_eq!(sources.cover, Some([0, 0, 255]));
-        // Волна: цвет из ответа идёт первым.
+        // Подсказка из ответа уступает цвету самой обложки.
         let wave = colored_meta(Some(120.0), Some("#FF0000"));
         let sources = vibe_sources(Some(&wave), Some([0, 0, 255]));
         assert_eq!(sources.accent, Some("#FF0000"));
         assert_eq!(sources.hue, Some(120.0));
+        let color = vibe::pick(sources).unwrap();
+        assert!(color.b > color.r && color.b > color.g);
     }
 
     /// Играет «Мне нравится», не волна: с VibeColorizer цвет берётся из
@@ -2256,7 +2262,8 @@ mod tests {
             Some(Arc::new(Big {
                 cover: pixel(),
                 backdrop: pixel(),
-                average: Some([0, 0, 255]),
+                average: Some([127, 127, 127]),
+                dominant: Some([0, 0, 255]),
             })),
         );
 
@@ -2276,6 +2283,67 @@ mod tests {
         library.plugins.vibe = false;
         library.sync_wave_tint(&covers, now + TINT_FADE);
         assert_eq!(library.wave_color(now + TINT_FADE * 2), theme::accent());
+    }
+
+    /// Пока обложка грузится, цвет прежний; потом один переход: к цвету
+    /// обложки, а после неудачи — к цвету из метаданных.
+    #[test]
+    fn vibe_changes_color_once_when_cover_arrives() {
+        use super::super::super::covers::Big;
+        use iced::widget::image;
+
+        let uri = "avatars.yandex.net/get-music-content/1/cover/%%";
+        let pixel = || image::Handle::from_rgba(1, 1, vec![0, 0, 255, 255]);
+        let loaded = Big {
+            cover: pixel(),
+            backdrop: pixel(),
+            average: None,
+            dominant: Some([0, 0, 255]),
+        };
+        for (answer, blue) in [(Some(Arc::new(loaded)), true), (None, false)] {
+            let mut library = super::super::tests::test_library();
+            let _ = library.wave_started(Ok(batch(&["1"])));
+            let track = Track {
+                cover_uri: Some(uri.to_owned()),
+                ..track("1")
+            };
+            library.queue = Some(Queue::new(ListKey::Wave, Arc::new(vec![track]), 0));
+            library.wave.items = vec![colored_meta(None, Some("#00FF00"))];
+            library.plugins.vibe = true;
+            let mut covers = Covers::new(None);
+            let now = Instant::now();
+
+            // Запроса ещё не было, потом он идёт: цвет не трогаем.
+            library.sync_wave_tint(&covers, now);
+            assert_eq!(library.wave_color(now + TINT_FADE), theme::accent());
+            let _ = covers.want_big(Some(uri), Some(&reqwest::Client::new()));
+            library.sync_wave_tint(&covers, now);
+            assert_eq!(library.wave_color(now + TINT_FADE), theme::accent());
+
+            covers.big_finished(uri.to_owned(), answer);
+            library.sync_wave_tint(&covers, now);
+            let color = library.wave_color(now + TINT_FADE);
+            if blue {
+                assert!(color.b > color.g && color.b > color.r, "{color:?}");
+            } else {
+                assert!(color.g > color.r && color.g > color.b, "{color:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn background_does_not_jump_after_pause_or_minimization() {
+        let mut flow = Flow::default();
+        let start = Instant::now();
+        flow.advance(start, true, 0.0);
+        flow.advance(start + Duration::from_millis(32), true, 1.0);
+        let elapsed = flow.elapsed;
+        assert!(flow.pulse > 0.0 && flow.pulse < 1.0);
+        flow.advance(start + Duration::from_secs(1), false, 0.0);
+        flow.advance(start + Duration::from_secs(20), true, 0.0);
+        assert_eq!(flow.elapsed, elapsed);
+        flow.advance(start + Duration::from_secs(60), true, 0.0);
+        assert_eq!(flow.elapsed, elapsed + Duration::from_millis(64));
     }
 
     #[test]
@@ -2320,10 +2388,14 @@ mod tests {
     }
 
     #[test]
-    fn menu_height_follows_window_with_a_floor() {
-        assert_eq!(menu_height(800.0, 52.0, 105.0), 643.0);
-        // Низкое окно: меню не меньше минимума, остальное — прокрутка внутри.
-        assert_eq!(menu_height(200.0, 52.0, 105.0), 160.0);
+    fn menu_opens_below_source_and_fits_zoomed_window() {
+        let (x, y, w, h) = menu_bounds(iced::Size::new(1280.0, 800.0), 752.0);
+        assert_eq!(x + w / 2.0, 752.0);
+        assert!(y > TITLE_BAR + HEAD_INSET + HEAD_HEIGHT);
+        assert!(y + h < 800.0 - super::super::PLAYER_HEIGHT);
+        let (x, y, w, h) = menu_bounds(iced::Size::new(480.0, 300.0), 350.0);
+        assert!(x >= 0.0 && x + w <= 480.0);
+        assert!(y + h <= 300.0 && h >= 190.0);
     }
 
     #[test]

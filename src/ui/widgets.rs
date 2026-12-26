@@ -299,6 +299,14 @@ pub fn popover_card(alpha: f32, radius: f32) -> container::Style {
     }
 }
 
+/// Общая рамка для выпадающих меню трека и волны.
+pub fn menu_card(frame: anim::Popover) -> container::Style {
+    let mut card = popover_card(frame.shell, RADIUS_XL);
+    card.border.color = theme::alpha(theme::text_primary(), 0.11 * frame.shell);
+    card.shadow.offset.y = 8.0;
+    card
+}
+
 /// Сплошной прямоугольник: фон, разделитель, полоса скелетона.
 pub fn block<'a>(
     width: impl Into<Length>,

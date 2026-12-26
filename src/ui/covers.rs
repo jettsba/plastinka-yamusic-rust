@@ -154,9 +154,10 @@ enum BigEntry {
 pub struct Big {
     pub cover: image::Handle,
     pub backdrop: image::Handle,
-    /// Средний цвет обложки (считается один раз при подготовке): для
-    /// плагина VibeColorizer.
+    /// Среднее для приглушённой подложки мини-плеера.
     pub average: Option<[u8; 3]>,
+    /// Доминирующий оттенок для VibeColorizer.
+    pub dominant: Option<[u8; 3]>,
 }
 
 /// Состояние обложки для отрисовки.
@@ -232,11 +233,23 @@ impl Covers {
         )
     }
 
-    /// Средний цвет большой обложки `uri`, если она уже загружена.
-    pub fn average(&self, uri: Option<&str>) -> Option<[u8; 3]> {
+    /// Ждём ли ещё большую обложку `uri`: адрес годный, а ответа нет (запрос
+    /// идёт или ещё не отправлен).
+    pub fn big_pending(&self, uri: Option<&str>) -> bool {
+        let Some(uri) = uri.filter(|uri| cover_url(uri, BIG_SIZE).is_some()) else {
+            return false;
+        };
+        !self
+            .big
+            .iter()
+            .any(|(key, entry)| key == uri && !matches!(entry, BigEntry::Loading))
+    }
+
+    /// Доминирующий цвет большой обложки `uri`, если она уже загружена.
+    pub fn dominant(&self, uri: Option<&str>) -> Option<[u8; 3]> {
         let uri = uri?;
         self.big.iter().find_map(|(key, entry)| match entry {
-            BigEntry::Ready(big, _) if key == uri => big.average,
+            BigEntry::Ready(big, _) if key == uri => big.dominant,
             _ => None,
         })
     }
@@ -446,6 +459,7 @@ fn prepare_big(bytes: Vec<u8>) -> Option<Big> {
         cover: image::Handle::from_rgba(cover.width(), cover.height(), cover.into_raw()),
         backdrop: image::Handle::from_rgba(BACKDROP_SIDE, BACKDROP_SIDE, pixels),
         average,
+        dominant: crate::plugins::vibe::dominant_rgb(small.as_raw()),
     })
 }
 

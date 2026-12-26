@@ -71,6 +71,12 @@ pub fn popover(value: bool) -> Animation<bool> {
         .easing(Easing::Linear)
 }
 
+/// Высокое меню открывается коротким сдвигом по вертикали. Масштаб
+/// текста не меняется, поэтому строки не «плывут» на дробном DPI.
+pub fn menu() -> Animation<bool> {
+    popover(false).duration(Duration::from_millis(175))
+}
+
 /// Кадр всплывающей панели.
 ///
 /// Прозрачности целого поддерева в iced нет, а вуаль цвета фона поверх
@@ -98,6 +104,15 @@ const CONTENT_FROM: f32 = 0.4;
 impl Popover {
     pub fn at(animation: &Animation<bool>, now: Instant) -> Self {
         Self::from_progress(progress(animation, now))
+    }
+
+    pub fn menu_at(animation: &Animation<bool>, now: Instant) -> Self {
+        let t = progress(animation, now).clamp(0.0, 1.0);
+        Self {
+            shell: ease_out_quad((t / 0.28).min(1.0)),
+            content: ease_out_cubic(((t - 0.22) / 0.78).max(0.0)),
+            motion: ease_out_cubic(t),
+        }
     }
 
     /// Кадр для линейной доли времени `t` (0 — закрыта, 1 — открыта).

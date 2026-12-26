@@ -1,10 +1,8 @@
 //! VibeColorizer: цвет «Моей волны» и спектра под обложку играющего трека
 //! (из любого источника, не только из волны).
 //!
-//! Модуль только считает цвет, без окна и сети. Источники по порядку:
-//! `derivedColors.accent`, `derivedColors.average`, оттенок `hue` из
-//! параметров трека, средний цвет обложки. Любой цвет приводится к читаемому
-//! на чёрном фоне ([`lift`]).
+//! Сначала ищем преобладающий насыщенный оттенок на обложке. Если обложки
+//! нет или она чёрно-белая, берём цвета и оттенок из метаданных трека.
 
 use iced::Color;
 
@@ -13,31 +11,37 @@ use iced::Color;
 const HUE_SATURATION: f32 = 0.55;
 const HUE_LIGHTNESS: f32 = 0.5;
 /// Пределы светлоты читаемого цвета и минимальная насыщенность у цветных.
-const MIN_LIGHTNESS: f32 = 0.42;
-const MAX_LIGHTNESS: f32 = 0.68;
-const MIN_SATURATION: f32 = 0.35;
-/// Ниже этой насыщенности цвет считаем серым: оттенка у него нет, и
-/// «насыщать» его нельзя (серое стало бы красным).
+const MIN_LIGHTNESS: f32 = 0.53;
+const MAX_LIGHTNESS: f32 = 0.76;
+const MIN_SATURATION: f32 = 0.64;
+/// Ниже этой яркости (как её видит глаз) цвет кажется тёмным: синий и
+/// фиолетовый при той же светлоте заметно темнее остальных.
+const MIN_LUMINANCE: f32 = 0.17;
+const LIGHTNESS_STEP: f32 = 0.01;
+/// Цвета из метаданных ниже этой насыщенности считаем серыми и пропускаем.
 const GRAY_BELOW: f32 = 0.08;
 
-/// Откуда взять цвет. Порядок полей — порядок выбора.
+/// Источники цвета играющего трека.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Sources<'a> {
     pub accent: Option<&'a str>,
     pub average: Option<&'a str>,
     pub hue: Option<f64>,
-    /// Средний цвет обложки (RGB).
+    /// Доминирующий цвет обложки (RGB).
     pub cover: Option<[u8; 3]>,
 }
 
 /// Цвет трека. `None` — ни один источник не дал цвета.
 pub fn pick(sources: Sources<'_>) -> Option<Color> {
+    // Цвет обложки на серость не проверяем: это уже сделал `dominant_rgb`,
+    // и слабый общий оттенок тоже годится.
+    let colored = |color: &Color| to_hsl(*color).1 >= GRAY_BELOW;
     let color = sources
-        .accent
-        .and_then(parse_hex)
-        .or_else(|| sources.average.and_then(parse_hex))
-        .or_else(|| sources.hue.and_then(from_hue))
-        .or_else(|| sources.cover.map(rgb8))?;
+        .cover
+        .map(rgb8)
+        .or_else(|| sources.accent.and_then(parse_hex).filter(colored))
+        .or_else(|| sources.average.and_then(parse_hex).filter(colored))
+        .or_else(|| sources.hue.and_then(from_hue))?;
     Some(lift(Color { a: 1.0, ..color }))
 }
 
@@ -70,20 +74,109 @@ pub fn from_hue(hue: f64) -> Option<Color> {
     Some(from_hsl(degrees, HUE_SATURATION, HUE_LIGHTNESS))
 }
 
-/// Приводит цвет к читаемому на чёрном: светлота в пределах, у цветных
-/// насыщенность не ниже минимума; серый остаётся серым.
+/// Приводит цвет к яркому и читаемому на чёрном: насыщенность не ниже
+/// минимума, светлота в пределах, тёмные оттенки светлее. У чисто серого
+/// оттенка нет, насыщать его нечем.
 pub fn lift(color: Color) -> Color {
     let (hue, saturation, lightness) = to_hsl(color);
-    let saturation = if saturation < GRAY_BELOW {
-        saturation
-    } else {
+    let saturation = if saturation > 0.0 {
         saturation.max(MIN_SATURATION)
+    } else {
+        0.0
     };
-    let lightness = lightness.clamp(MIN_LIGHTNESS, MAX_LIGHTNESS);
+    let mut lightness = lightness.clamp(MIN_LIGHTNESS, MAX_LIGHTNESS);
+    let mut lifted = from_hsl(hue, saturation, lightness);
+    while lifted.relative_luminance() < MIN_LUMINANCE && lightness < MAX_LIGHTNESS {
+        lightness = (lightness + LIGHTNESS_STEP).min(MAX_LIGHTNESS);
+        lifted = from_hsl(hue, saturation, lightness);
+    }
     Color {
         a: color.a,
-        ..from_hsl(hue, saturation, lightness)
+        ..lifted
     }
+}
+
+/// Преобладающий насыщенный оттенок обложки. Разные по яркости участки
+/// одного цвета голосуют вместе; соседние сектора объединяем по кругу, чтобы
+/// красный не терял голоса на стыке. Яркое пятно важнее большого блёклого
+/// поля. Серый не возвращаем: `None` — обложка чёрно-белая.
+pub fn dominant_rgb(pixels: &[u8]) -> Option<[u8; 3]> {
+    const SECTORS: usize = 36;
+    #[derive(Default, Clone, Copy)]
+    struct Bin {
+        votes: u64,
+        /// Сумма `votes * range`: по ней выбираем группу.
+        weight: u64,
+        /// Сумма `votes * range²`: вес пикселя в среднем цвете.
+        purity: u64,
+        sum: [u64; 3],
+    }
+    let mut bins = [Bin::default(); SECTORS];
+    let mut total = 0_u64;
+    for &[r, g, b, a] in pixels.as_chunks::<4>().0 {
+        if a == 0 {
+            continue;
+        }
+        let votes = u64::from(a);
+        total += votes;
+        let high = r.max(g).max(b);
+        let range = high - r.min(g).min(b);
+        if high < 60 || range < 24 {
+            continue;
+        }
+        // Десять градусов на сектор. Считаем в целых числах с округлением.
+        let (base, diff) = if high == r {
+            (0, i32::from(g) - i32::from(b))
+        } else if high == g {
+            (12, i32::from(b) - i32::from(r))
+        } else {
+            (24, i32::from(r) - i32::from(g))
+        };
+        let span = i32::from(range);
+        let sector = (base + (6 * diff + span / 2).div_euclid(span)).rem_euclid(36);
+        let bin = bins.get_mut(usize::try_from(sector).ok()?)?;
+        bin.votes += votes;
+        bin.weight += votes * u64::from(range);
+        // Внутри победившей группы отдаём больше веса чистым оттенкам.
+        let purity = votes * u64::from(range) * u64::from(range);
+        bin.purity += purity;
+        for (sum, value) in bin.sum.iter_mut().zip([r, g, b]) {
+            *sum += purity * u64::from(value);
+        }
+    }
+    if total == 0 {
+        return None;
+    }
+    let best = (0..SECTORS)
+        .map(|start| {
+            let mut group = Bin::default();
+            for bin in bins.iter().cycle().skip(start).take(3) {
+                group.votes += bin.votes;
+                group.weight += bin.weight;
+                group.purity += bin.purity;
+                for (sum, value) in group.sum.iter_mut().zip(bin.sum) {
+                    *sum += value;
+                }
+            }
+            group
+        })
+        .max_by_key(|group| group.weight)?;
+    // Заметная часть обложки (от 1/40) или маленькое, но яркое пятно
+    // (от 1/200 со средним размахом каналов от 70).
+    let large = best.votes * 40 >= total;
+    let vivid = best.votes * 200 >= total && best.weight >= best.votes * 70;
+    if (large || vivid) && best.purity > 0 {
+        return Some(
+            best.sum
+                .map(|sum| u8::try_from(sum / best.purity).unwrap_or(u8::MAX)),
+        );
+    }
+    // Ярких цветов нет: годится слабый общий оттенок всей обложки.
+    let average = average_rgb(pixels)?;
+    let [r, g, b] = average;
+    let high = r.max(g).max(b);
+    let range = high - r.min(g).min(b);
+    (range >= 5 && u16::from(range) * 16 >= u16::from(high)).then_some(average)
 }
 
 /// Средний цвет по пикселям RGBA. Полностью прозрачные не считаются.
@@ -191,10 +284,13 @@ mod tests {
         // Слишком светлый — темнее.
         let (_, _, light) = to_hsl(lift(Color::WHITE));
         assert!(light <= MAX_LIGHTNESS + 0.01);
-        // Серый остаётся серым (не краснеет), но светлеет.
+        // Чисто серый остаётся серым (не краснеет), но светлеет.
         let gray = lift(Color::from_rgb8(0x20, 0x20, 0x20));
         assert!((gray.r - gray.g).abs() < 0.01 && (gray.g - gray.b).abs() < 0.01);
         assert!(gray.r > 0.3);
+        // Почти серый с оттенком насыщается.
+        let (_, saturation, _) = to_hsl(lift(Color::from_rgb8(130, 135, 147)));
+        assert!(saturation >= MIN_SATURATION - 0.01, "{saturation}");
         // Читаемый цвет не меняется.
         let good = Color::from_rgb8(0x3A, 0x7B, 0xD5);
         assert!(close(lift(good), good));
@@ -208,6 +304,9 @@ mod tests {
             hue: Some(120.0),
             cover: Some([0, 255, 0]),
         };
+        let green = pick(all).unwrap();
+        assert!(green.g > green.r && green.g > green.b);
+        let all = Sources { cover: None, ..all };
         let red = pick(all).unwrap();
         assert!(red.r > red.b);
         let no_accent = pick(Sources {
@@ -233,6 +332,77 @@ mod tests {
         .unwrap();
         assert!(cover.b > cover.r);
         assert_eq!(pick(Sources::default()), None);
+    }
+
+    #[test]
+    fn dominant_counts_hues_across_shadows_and_red_boundary() {
+        let mut pixels = [12, 12, 12, 255].repeat(30);
+        pixels.extend([220, 28, 12, 255].repeat(5));
+        pixels.extend([190, 12, 28, 255].repeat(5));
+        pixels.extend([12, 30, 240, 255].repeat(8));
+        pixels.extend([0, 255, 12, 0].repeat(50));
+        let [r, g, b] = dominant_rgb(&pixels).unwrap();
+        assert!(r >= 190 && g <= 28 && b <= 28);
+    }
+
+    #[test]
+    fn gray_is_never_returned() {
+        assert_eq!(dominant_rgb(&[85, 85, 85, 255].repeat(100)), None);
+        assert_eq!(dominant_rgb(&[]), None);
+        assert_eq!(dominant_rgb(&[255, 0, 0, 0]), None);
+        // Несколько блёклых цветных пикселей на сером — не цвет.
+        let mut pixels = [85, 85, 85, 255].repeat(100);
+        pixels.extend([120, 90, 90, 255]);
+        assert_eq!(dominant_rgb(&pixels), None);
+        // Маленькое, но яркое пятно (красная надпись) — цвет.
+        let mut pixels = [85, 85, 85, 255].repeat(100);
+        pixels.extend([255, 0, 0, 255]);
+        assert_eq!(dominant_rgb(&pixels), Some([255, 0, 0]));
+    }
+
+    #[test]
+    fn bright_spot_beats_large_dull_field() {
+        let mut pixels = [110, 80, 80, 255].repeat(60);
+        pixels.extend([20, 40, 230, 255].repeat(12));
+        assert_eq!(dominant_rgb(&pixels), Some([20, 40, 230]));
+    }
+
+    #[test]
+    fn faint_cast_gives_the_overall_tint() {
+        let pixels = [130, 135, 147, 255].repeat(100);
+        assert_eq!(dominant_rgb(&pixels), Some([130, 135, 147]));
+        let color = pick(Sources {
+            cover: dominant_rgb(&pixels),
+            ..Sources::default()
+        })
+        .unwrap();
+        assert!(color.b > color.g && color.g > color.r, "{color:?}");
+    }
+
+    #[test]
+    fn gray_metadata_is_skipped() {
+        let grays = Sources {
+            accent: Some("#808080"),
+            average: Some("#202021"),
+            hue: Some(240.0),
+            cover: None,
+        };
+        let blue = pick(grays).unwrap();
+        assert!(blue.b > blue.r && blue.b > blue.g);
+        assert_eq!(pick(Sources { hue: None, ..grays }), None);
+    }
+
+    #[test]
+    fn every_hue_is_lifted_to_readable_brightness() {
+        for hue in (0..360).step_by(5) {
+            let dark = from_hsl(hue as f32, 1.0, 0.1);
+            let color = lift(dark);
+            let (_, _, lightness) = to_hsl(color);
+            assert!(
+                color.relative_luminance() >= MIN_LUMINANCE || lightness >= MAX_LIGHTNESS - 0.001,
+                "{hue}: {color:?}"
+            );
+        }
     }
 
     #[test]

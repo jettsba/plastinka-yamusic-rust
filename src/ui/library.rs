@@ -111,9 +111,8 @@ const TOGGLE: f32 = 32.0;
 const SIDEBAR_ICONS_BELOW: f32 = 150.0;
 /// Кнопки и перемотка в середине плеера.
 const CONTROLS: f32 = 440.0;
-/// Поля плеера, промежутки между его частями и разделитель у меню.
 /// Непрозрачность столбиков спектра под плеером.
-const SPECTRUM_ALPHA: f32 = 0.22;
+const SPECTRUM_ALPHA: f32 = 0.25;
 /// Полноэкранный плеер: заголовок окна, строка с крестиком, плеер и
 /// подписи под обложкой по высоте; поля по бокам; пределы обложки.
 const FULLSCREEN_CHROME: f32 = gate::TITLE_BAR_HEIGHT + 40.0 + 89.0 + 110.0;
@@ -154,6 +153,16 @@ const SOUND_PANEL_MARGIN: f32 = 16.0;
 /// Высота плеера и его правый отступ.
 const PLAYER_HEIGHT: f32 = 88.0;
 const PLAYER_SIDE: f32 = 20.0;
+const PLAYER_INSET: f32 = 6.0;
+
+/// Подложка и маска спектра должны совпадать вплоть до края скругления.
+fn player_padding() -> Padding {
+    Padding::default()
+        .right(PAGE_GAP)
+        .top(PLAYER_INSET)
+        .bottom(PLAYER_INSET)
+}
+
 /// Значок громкости: сторона кнопки; он последний справа в плеере.
 const VOLUME_ICON_SIDE: f32 = 32.0;
 /// Всплывающая панель громкости: размеры «таблетки», высота ползунка и
@@ -782,7 +791,7 @@ fn still_volume(volume: f32) -> Animation<f32> {
 /// запустить «Мою волну»; `lyrics` — играть «Мне нравится» и открыть панель
 /// текста; `queue` — то же с панелью очереди; `fullscreen` — то же с полноэкранным плеером; `wave-menu` —
 /// запустить «Мою волну» и открыть меню её настроек; `track-menu` — играть
-/// «Мне нравится» и открыть меню первого трека, `track-playlist` и
+/// «Мне нравится» и открыть меню первого трека, `player-menu` — меню плеера, `track-playlist` и
 /// `track-about` — сразу его диалоги; `settings` — открыть «Настройки».
 /// Ничего не сохраняет.
 #[cfg(debug_assertions)]
@@ -819,6 +828,14 @@ fn test_start() -> Vec<Task<Message>> {
         Ok("mini") => vec![
             Task::done(Message::PlayList(ListKey::Liked)),
             Task::done(Message::MiniRequest),
+        ],
+        Ok("player-menu") => vec![
+            Task::done(Message::PlayList(ListKey::Liked)),
+            Task::done(Message::Nav(Section::Wave)),
+            Task::done(Message::Plugin(PluginMsg::Pointer(Point::new(
+                1028.0, 756.0,
+            )))),
+            Task::done(Message::TrackMenu(TrackMenuMsg::OpenPlayer)),
         ],
         Ok("wave-menu") => vec![
             Task::done(Message::Nav(Section::Wave)),
@@ -1170,6 +1187,7 @@ impl Library {
         } else {
             self.spectrum.clear();
         }
+        self.advance_wave(now);
         let Some(glide) = &mut self.glide else {
             return Task::none();
         };
@@ -3217,12 +3235,13 @@ impl Library {
         let bar: Element<'a, App> = if visualizer && self.spectrum.moving() {
             // Цвет волны: акцент, а с VibeColorizer — цвет трека.
             let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA);
+            let radius = if fullscreen { 0.0 } else { widgets::RADIUS_XL };
             iced::widget::stack![
-                container(visualizer::bars(self.spectrum.levels(), color))
+                container(visualizer::bars(self.spectrum.levels(), color, radius))
                     .padding(if fullscreen {
                         Padding::default().top(14)
                     } else {
-                        Padding::default().top(18).bottom(6).left(20).right(28)
+                        player_padding()
                     })
                     .height(PLAYER_HEIGHT),
                 bar
@@ -3242,7 +3261,7 @@ impl Library {
                 theme::surface_2(),
                 widgets::RADIUS_XL,
             ))
-            .padding(Padding::default().right(PAGE_GAP).top(6).bottom(6))
+            .padding(player_padding())
             .width(Length::Fill)
             .height(PLAYER_HEIGHT);
             iced::widget::stack![plate, bar].into()

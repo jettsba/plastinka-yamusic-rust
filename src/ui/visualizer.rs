@@ -238,75 +238,8 @@ fn demo_hook() -> bool {
     set("PLASTINKA_TEST_SPECTRUM") && set("PLASTINKA_TEST_TOKEN")
 }
 
-// ---------------------------------------------------------------- вид
-
-/// Столбики `levels` цвета `color` во всю ширину и высоту, снизу вверх.
-pub fn bars<'a, Message: 'a>(levels: [f32; BARS], color: Color) -> Element<'a, Message> {
-    Element::new(Bars { levels, color })
-}
-
-struct Bars {
-    levels: [f32; BARS],
-    color: Color,
-}
-
-/// Промежуток между столбиками.
-const GAP: f32 = 2.0;
-
-impl<Message> Widget<Message, Theme, iced::Renderer> for Bars {
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fill)
-    }
-
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::Node::new(limits.max())
-    }
-
-    fn draw(
-        &self,
-        _tree: &Tree,
-        renderer: &mut iced::Renderer,
-        _theme: &Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-    ) {
-        let bounds = layout.bounds();
-        let count = BARS as f32;
-        let width = ((bounds.width - GAP * (count - 1.0)) / count).max(1.0);
-        for (index, level) in self.levels.iter().enumerate() {
-            let height = (level * bounds.height).min(bounds.height);
-            if height < 0.5 {
-                continue;
-            }
-            let x = bounds.x + index as f32 * (width + GAP);
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle {
-                        x,
-                        y: bounds.y + bounds.height - height,
-                        width,
-                        height,
-                    },
-                    border: Border::default().rounded(iced::border::Radius {
-                        top_left: 2.0,
-                        top_right: 2.0,
-                        bottom_right: 0.0,
-                        bottom_left: 0.0,
-                    }),
-                    ..Quad::default()
-                },
-                self.color,
-            );
-        }
-    }
-}
+mod surface;
+pub use surface::{backdrop, bars};
 
 // ------------------------------------------------------- круговой спектр
 
