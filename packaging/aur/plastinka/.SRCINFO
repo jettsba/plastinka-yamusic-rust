@@ -1,6 +1,6 @@
 pkgbase = plastinka
 	pkgdesc = Native Yandex Music player; unofficial client, not affiliated with Yandex LLC
-	pkgver = 1.0.3
+	pkgver = 1.0.4
 	pkgrel = 1
 	url = https://github.com/welcomeforalone/plastinka-yamusic-rust
 	arch = x86_64
@@ -24,7 +24,7 @@ pkgbase = plastinka
 	optdepends = keepassxc: store Yandex ID token in KeePassXC Secret Service
 	optdepends = vulkan-icd-loader: Vulkan GPU rendering backend
 	options = !lto
-	source = plastinka-1.0.3.tar.gz::https://github.com/welcomeforalone/plastinka-yamusic-rust/archive/refs/tags/v1.0.3.tar.gz
-	sha256sums = 98759ad8c815bfa5b290edd28477cfc18c4d50d14d6bdc07645654c90c18e03c
+	source = plastinka-1.0.4.tar.gz::https://github.com/welcomeforalone/plastinka-yamusic-rust/archive/refs/tags/v1.0.4.tar.gz
+	sha256sums = f8bd538a44633c0fc2db5b4f72e4bf8d13b56932d0b08bb0b7e53682fec7ed96
 
 pkgname = plastinka
