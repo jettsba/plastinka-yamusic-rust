@@ -8,6 +8,7 @@ mod anim;
 mod corners;
 pub(crate) mod covers;
 mod dark;
+pub mod deck;
 mod drag_pulse;
 mod ellipsis;
 mod filter;

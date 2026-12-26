@@ -42,6 +42,10 @@ iced = { version = "0.14.0", default-features = false, features = [
     "x11",
     "wayland",
 ] }
+# Команда `deck` (плагин Steam Deck) выполняет задачи `iced::Task` без окна, а
+# функцию `into_stream` `iced` наружу не отдаёт. Та же версия, что у `iced`,
+# новых крейтов в сборке нет. MIT.
+iced_runtime = "0.14"
 # Только кодеки для обложек: iced декодирует картинки через этот крейт.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # Адреса своих сетевых интерфейсов для подключения вручную («Слушать вместе»).

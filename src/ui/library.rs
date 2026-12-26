@@ -9,6 +9,7 @@
 
 mod browse;
 mod copies;
+mod deck;
 mod device_sync;
 mod downloads;
 mod history_screen;
