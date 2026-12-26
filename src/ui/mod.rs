@@ -1229,8 +1229,13 @@ impl App {
                 }
             }
             Message::WindowResized(size) => {
+                let moved = self.size != size;
                 self.size = size;
                 if let Screen::Main(library) = &mut self.screen {
+                    // Панель стоит над значком, а он сдвинулся.
+                    if moved {
+                        library.close_sound_panel();
+                    }
                     library.resized(size.height);
                 }
                 // Сворачивание и разворачивание всегда приходят как Resized:
@@ -2933,7 +2938,7 @@ impl App {
             if let Some(panel) = library.volume_panel(self.now) {
                 layers = layers.push(panel);
             }
-            if let Some(panel) = library.sound_panel(&self.prefs, self.now) {
+            if let Some(panel) = library.sound_panel(&self.prefs, self.now, self.size) {
                 layers = layers.push(panel);
             }
             if let Some(panel) = library.together_panel(self.now) {

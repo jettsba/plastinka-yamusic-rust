@@ -45,13 +45,9 @@ const TOP_UP_AHEAD: usize = 2;
 const MAX_EMPTY: u8 = 2;
 /// Сколько неотправленных событий храним (при долгом обрыве связи).
 const FEEDBACK_LIMIT: usize = 100;
-/// Обложка и квадрат вокруг неё, где рисуется круговой спектр: лучи
-/// начинаются чуть дальше угла скруглённого квадрата и растут наружу.
-const COVER: f32 = 220.0;
-const COVER_RADIUS: f32 = 26.0;
-const ART: f32 = 380.0;
-const RAYS_INNER: f32 = 152.0;
-const RAYS_LENGTH: f32 = 36.0;
+/// Обложка играющего трека: сторона в просторном окне и скругление.
+const COVER: f32 = 280.0;
+const COVER_RADIUS: f32 = 28.0;
 /// Подпись выхода из «Моей волны по треку».
 const PLAIN_WAVE: &str = "Вернуть обычную волну";
 /// Ширина названия, исполнителя и подписи «Далее».
@@ -88,11 +84,13 @@ impl Flow {
     }
 }
 
-/// При малой высоте сначала уменьшается обложка вместе со спектром,
-/// чтобы управление оставалось под названием и не уходило за край.
-fn art_side(size: iced::Size) -> f32 {
-    let controls = if size.height < 480.0 { 244.0 } else { 286.0 };
-    (size.height - controls).min(size.width).clamp(72.0, ART)
+/// При малой высоте сначала уменьшается обложка, чтобы управление
+/// оставалось под названием и не уходило за край.
+fn cover_side(size: iced::Size) -> f32 {
+    let controls = if size.height < 480.0 { 256.0 } else { 304.0 };
+    (size.height - controls)
+        .min(size.width - 40.0)
+        .clamp(72.0, COVER)
 }
 
 /// Сообщения волны.
@@ -1306,20 +1304,12 @@ impl Library {
         covers: &'a Covers,
         turn: f32,
         now: Instant,
-        visualizer: bool,
     ) -> Element<'a, App> {
         let screen = self.wave_screen();
         let playing = screen != Screen::Start;
         let body = if playing {
             iced::widget::responsive(move |size| {
-                self.wave_playing(
-                    covers,
-                    turn,
-                    now,
-                    visualizer,
-                    screen == Screen::Foreign,
-                    size,
-                )
+                self.wave_playing(covers, turn, now, screen == Screen::Foreign, size)
             })
             .into()
         } else {
@@ -1439,7 +1429,7 @@ impl Library {
         .into()
     }
 
-    /// Волна играет: обложка с круговым спектром, название, кнопки, «Далее».
+    /// Волна играет: обложка, название, кнопки, «Далее».
     /// `foreign` — играет не волна: сверху таблетка источника и крестик,
     /// кнопки как в плеере снизу для обычной очереди.
     fn wave_playing<'a>(
@@ -1447,14 +1437,11 @@ impl Library {
         covers: &'a Covers,
         turn: f32,
         now: Instant,
-        visualizer: bool,
         foreign: bool,
         size: iced::Size,
     ) -> Element<'a, App> {
-        let art_side = art_side(size);
-        let scale = art_side / ART;
-        let side = COVER * scale;
-        let radius = COVER_RADIUS * scale;
+        let side = cover_side(size);
+        let radius = COVER_RADIUS * side / COVER;
         let narrow = size.width < 390.0;
         let text_width = (size.width - 40.0).clamp(1.0, TEXT_WIDTH + 160.0);
         let Some(queue) = &self.queue else {
@@ -1473,19 +1460,6 @@ impl Library {
             );
         }
         let accent = self.wave_color(now);
-        let halo = move |side: f32, alpha: f32| -> Element<'a, App> {
-            center(
-                container(Space::new())
-                    .width(side)
-                    .height(side)
-                    .style(move |_| container::Style {
-                        background: Some(theme::alpha(accent, alpha).into()),
-                        border: Border::default().rounded(side / 2.0),
-                        ..container::Style::default()
-                    }),
-            )
-            .into()
-        };
         // Обложка: сначала маленькая, большая проявляется поверх неё.
         let base = crossfade_cover(
             covers,
@@ -1523,26 +1497,11 @@ impl Library {
         .interaction(mouse::Interaction::Pointer)
         .on_press(Lib(Message::Fullscreen(true)))
         .into();
-        // Круговой спектр за обложкой; выключен в настройках — мягкий ореол.
-        let backdrop: Element<'a, App> = if visualizer {
-            center(visualizer::rays(
-                self.spectrum.levels(),
-                theme::alpha(theme::mix(accent, theme::text_primary(), 0.54), 0.8),
-                RAYS_INNER * scale,
-                RAYS_LENGTH * scale,
-            ))
-            .into()
-        } else {
-            stack![halo(300.0 * scale, 0.06), halo(256.0 * scale, 0.09)].into()
-        };
-        let cover = container(cover).style(move |_| container::Style {
+        let art = container(cover).style(move |_| container::Style {
             border: Border::default().rounded(radius),
             shadow: widgets::cover_shadow(),
             ..container::Style::default()
         });
-        let art = container(stack![backdrop, center(cover)])
-            .width(art_side)
-            .height(art_side);
 
         let mut tags = row![].spacing(6).align_y(Alignment::Center);
         if self.ai_track(original) {
@@ -2347,10 +2306,10 @@ mod tests {
     }
 
     #[test]
-    fn cover_and_rays_shrink_together() {
-        assert_eq!(art_side(iced::Size::new(1040.0, 668.0)), ART);
-        assert!(art_side(iced::Size::new(720.0, 475.0)) < ART);
-        assert!(art_side(iced::Size::new(235.0, 668.0)) <= 235.0);
+    fn cover_shrinks_in_a_small_window() {
+        assert_eq!(cover_side(iced::Size::new(1040.0, 668.0)), COVER);
+        assert!(cover_side(iced::Size::new(720.0, 475.0)) < COVER);
+        assert!(cover_side(iced::Size::new(235.0, 668.0)) <= 235.0);
     }
 
     #[test]

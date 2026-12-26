@@ -32,7 +32,9 @@ use iced::widget::{
     Space, button, center, column, container, hover, mouse_area, row, scrollable, slider,
     text_input, tooltip, vertical_slider,
 };
-use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Subscription, Task, mouse};
+use iced::{
+    Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Subscription, Task, mouse,
+};
 
 use super::Message as App;
 use super::Message::Library as Lib;
@@ -45,6 +47,7 @@ use super::history_store;
 use super::icons::{Icon, icon, spinner};
 use super::marquee::{marquee, marquee_element};
 use super::palette;
+use super::pointer;
 use super::queue::{self, ListKey, Queue, Rng};
 use super::queue_store;
 use super::scroll;
@@ -147,9 +150,13 @@ const CONTROLS_TIGHT: f32 = 264.0;
 const TITLE_ROOM: f32 = 180.0;
 /// Сколько тесный плеер старается оставить названию с обложкой.
 const TITLE_MIN: f32 = 150.0;
-/// Панель «Настройки звука»: ширина карточки и отступ от краёв окна.
+/// Панель «Настройки звука»: ширина карточки, отступ от краёв окна и зазор
+/// до значка качества или плеера. Высота — оценка: по ней решаем, хватит ли
+/// места над значком.
 const SOUND_PANEL_WIDTH: f32 = 520.0;
+const SOUND_PANEL_HEIGHT: f32 = 420.0;
 const SOUND_PANEL_MARGIN: f32 = 16.0;
+const SOUND_PANEL_GAP: f32 = 10.0;
 /// Высота плеера и его правый отступ.
 const PLAYER_HEIGHT: f32 = 88.0;
 const PLAYER_SIDE: f32 = 20.0;
@@ -429,6 +436,8 @@ pub enum Message {
     ShuffleList(ListKey),
     /// Мышь над ползунком перемотки или ушла с него.
     SeekHover(bool),
+    /// Нажали значок качества: его границы относительно курсора.
+    SoundAnchor(Rectangle),
     /// Открыть панель «Настройки звука» (или закрыть, если открыта).
     ToggleSoundPanel,
     CloseSoundPanel,
@@ -642,6 +651,8 @@ pub struct Library {
     dl: downloads::Downloads,
     /// Где последний раз нажали мышь: там открывается меню трека.
     pointer: Point,
+    /// Значок качества, над которым открыта панель «Настройки звука».
+    sound_anchor: Rectangle,
     menu: Option<track_menu::Menu>,
     /// Диалоги меню трека и список «Не нравится».
     tm: track_menu::State,
@@ -719,7 +730,7 @@ impl PlayerMotion {
             cover_now: None,
             cover_fade: anim::settled(true, anim::COVER),
             seek_hover: anim::settled(false, anim::HOVER),
-            sound_panel: anim::popover(false),
+            sound_panel: anim::menu(),
             volume_panel: Animation::new(false)
                 .duration(VOLUME_PANEL_FADE)
                 .easing(iced::animation::Easing::Linear),
@@ -791,7 +802,7 @@ fn still_volume(volume: f32) -> Animation<f32> {
 /// запустить «Мою волну»; `lyrics` — играть «Мне нравится» и открыть панель
 /// текста; `queue` — то же с панелью очереди; `fullscreen` — то же с полноэкранным плеером; `wave-menu` —
 /// запустить «Мою волну» и открыть меню её настроек; `track-menu` — играть
-/// «Мне нравится» и открыть меню первого трека, `player-menu` — меню плеера, `track-playlist` и
+/// «Мне нравится» и открыть меню первого трека, `player-menu` — меню плеера, `sound` — «Настройки звука», `track-playlist` и
 /// `track-about` — сразу его диалоги; `settings` — открыть «Настройки».
 /// Ничего не сохраняет.
 #[cfg(debug_assertions)]
@@ -836,6 +847,19 @@ fn test_start() -> Vec<Task<Message>> {
                 1028.0, 756.0,
             )))),
             Task::done(Message::TrackMenu(TrackMenuMsg::OpenPlayer)),
+        ],
+        Ok("sound") => vec![
+            Task::done(Message::PlayList(ListKey::Liked)),
+            Task::done(Message::Nav(Section::Wave)),
+            // Место значка на экране волны в окне 1280 × 800.
+            Task::done(Message::Plugin(PluginMsg::Pointer(Point::new(
+                752.0, 605.0,
+            )))),
+            Task::done(Message::SoundAnchor(Rectangle::new(
+                Point::new(-36.0, -11.0),
+                iced::Size::new(72.0, 22.0),
+            ))),
+            Task::done(Message::ToggleSoundPanel),
         ],
         Ok("wave-menu") => vec![
             Task::done(Message::Nav(Section::Wave)),
@@ -950,6 +974,7 @@ impl Library {
             tasks: Vec::new(),
             dl: downloads::Downloads::default(),
             pointer: Point::ORIGIN,
+            sound_anchor: Rectangle::default(),
             menu: None,
             tm: track_menu::State::new(),
             replace: None,
@@ -1456,6 +1481,10 @@ impl Library {
             }
             Message::SeekHover(over) => {
                 self.motion.seek_hover.go_mut(over, Instant::now());
+                None
+            }
+            Message::SoundAnchor(bounds) => {
+                self.sound_anchor = bounds + (self.pointer - Point::ORIGIN);
                 None
             }
             Message::ToggleSoundPanel => {
@@ -2038,10 +2067,16 @@ impl Library {
         open
     }
 
-    /// Панель «Настройки звука» поверх окна: карточка справа над плеером.
-    /// Щелчок вне карточки закрывает её. `None` — панель закрыта.
-    pub fn sound_panel(&self, prefs: &Prefs, now: Instant) -> Option<Element<'_, App>> {
-        let frame = anim::Popover::at(&self.motion.sound_panel, now);
+    /// Панель «Настройки звука» поверх окна размером `window`: карточка по
+    /// центру над значком качества, который нажали. Щелчок вне карточки
+    /// закрывает её. `None` — панель закрыта.
+    pub fn sound_panel(
+        &self,
+        prefs: &Prefs,
+        now: Instant,
+        window: iced::Size,
+    ) -> Option<Element<'_, App>> {
+        let frame = anim::Popover::menu_at(&self.motion.sound_panel, now);
         if !frame.visible() {
             return None;
         }
@@ -2060,30 +2095,37 @@ impl Library {
             ),
         ]
         .align_y(Alignment::Center);
-        // Появление: карточка проступает из прозрачности, поднимаясь на
-        // несколько пикселей и чуть вырастая, за ней — содержимое.
+        let place = SoundPlace::new(window, self.sound_anchor);
+        // Появление — как у меню трека и волны: короткий сдвиг от значка без
+        // масштаба, чтобы строки не дрожали.
         let content = anim::motion(column![header, settings::sound_options(prefs)].spacing(12))
             .reveal(theme::surface_2(), frame.content);
         let card = container(content)
-            .width(Length::Fill)
-            .max_width(SOUND_PANEL_WIDTH)
+            .width(place.width)
             .padding(20)
-            .style(move |_| widgets::popover_card(frame.shell, 16.0));
-        let hidden = 1.0 - frame.motion;
-        let card = anim::motion(iced::widget::opaque(card))
-            .offset(0.0, 12.0 * hidden)
-            .scale(0.97 + 0.03 * frame.motion);
+            .style(move |_| widgets::menu_card(frame));
+        let shift = if place.above { 7.0 } else { -7.0 };
+        let card =
+            anim::motion(iced::widget::opaque(card)).offset(0.0, shift * (1.0 - frame.motion));
         let placed = container(card)
             .width(Length::Fill)
             .height(Length::Fill)
-            .align_x(Alignment::End)
-            .align_y(Alignment::End)
-            .padding(Padding {
-                right: SOUND_PANEL_MARGIN,
-                bottom: PLAYER_HEIGHT + 1.0 + SOUND_PANEL_MARGIN,
-                left: SOUND_PANEL_MARGIN,
-                top: SOUND_PANEL_MARGIN,
-            });
+            .align_y(if place.above {
+                Alignment::End
+            } else {
+                Alignment::Start
+            })
+            .padding(place.padding);
+        // Уходящая карточка щелчков уже не принимает.
+        if !self.motion.sound_panel.value() {
+            return Some(
+                iced::widget::stack![
+                    placed,
+                    iced::widget::opaque(Space::new().width(Length::Fill).height(Length::Fill))
+                ]
+                .into(),
+            );
+        }
         Some(iced::widget::opaque(
             mouse_area(placed).on_press(Lib(Message::CloseSoundPanel)),
         ))
@@ -2288,7 +2330,7 @@ impl Library {
         let content: Element<'a, App> = match (self.stack.last(), self.section) {
             (Some(entry), _) => self.page_view(entry, covers, turn, moment.now),
             (None, Section::Liked) => self.liked(covers, turn),
-            (None, Section::Wave) => self.wave_view(covers, turn, moment.now, prefs.visualizer),
+            (None, Section::Wave) => self.wave_view(covers, turn, moment.now),
             (None, Section::Settings) => settings::view(
                 settings::Ctx {
                     library: self,
@@ -4053,7 +4095,7 @@ fn quality_badge<'a>(info: StreamInfo, full: bool) -> Element<'a, App> {
     })
     .on_press(Lib(Message::ToggleSoundPanel));
     widgets::with_tooltip(
-        badge,
+        pointer::anchor(badge, |bounds| Lib(Message::SoundAnchor(bounds))),
         match (info.codec, full) {
             (Codec::Flac, _) => "Качество потока: без потерь".to_owned(),
             (_, true) => "Качество потока".to_owned(),
@@ -4062,6 +4104,51 @@ fn quality_badge<'a>(info: StreamInfo, full: bool) -> Element<'a, App> {
         },
         tooltip::Position::Top,
     )
+}
+
+/// Где стоит панель «Настройки звука».
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SoundPlace {
+    width: f32,
+    /// Над значком: прижата к нему низом. Иначе — под ним, верхом.
+    above: bool,
+    padding: Padding,
+}
+
+impl SoundPlace {
+    /// Центр панели — над центром значка `badge`; у края окна панель
+    /// сдвигается внутрь. Плеер она не закрывает.
+    fn new(window: iced::Size, badge: Rectangle) -> Self {
+        let margin = SOUND_PANEL_MARGIN;
+        let width = (window.width - 2.0 * margin).clamp(1.0, SOUND_PANEL_WIDTH);
+        let most = (window.width - width - margin).max(margin);
+        let left = (badge.center_x() - width / 2.0).clamp(margin, most);
+        let bottom = (badge.y - SOUND_PANEL_GAP).min(window.height - PLAYER_HEIGHT);
+        let top = badge.y + badge.height + SOUND_PANEL_GAP;
+        let room_above = bottom - margin;
+        let room_below = window.height - top - margin;
+        let above = room_above >= SOUND_PANEL_HEIGHT || room_above >= room_below;
+        let padding = if above {
+            Padding {
+                top: margin,
+                bottom: (window.height - bottom).max(0.0),
+                left,
+                right: 0.0,
+            }
+        } else {
+            Padding {
+                top,
+                bottom: margin,
+                left,
+                right: 0.0,
+            }
+        };
+        Self {
+            width,
+            above,
+            padding,
+        }
+    }
 }
 
 /// Блок по центру панели: иконка, заголовок, текст, кнопка.
@@ -4556,6 +4643,41 @@ mod tests {
             TrackLayout::for_width(library.panel_width),
             TrackLayout::Full
         );
+    }
+
+    #[test]
+    fn sound_panel_is_centered_over_the_badge() {
+        let badge = |x: f32, y: f32| Rectangle {
+            x,
+            y,
+            width: 80.0,
+            height: 24.0,
+        };
+        let center = |place: &SoundPlace| place.padding.left + place.width / 2.0;
+        let window = iced::Size::new(1280.0, 800.0);
+        // Значок в плеере: панель ровно над ним и не закрывает плеер.
+        let place = SoundPlace::new(window, badge(920.0, 744.0));
+        assert!(place.above);
+        assert_eq!(center(&place), 960.0);
+        assert_eq!(place.padding.bottom, PLAYER_HEIGHT);
+        // Значок на экране волны: низ панели сразу над значком.
+        let place = SoundPlace::new(window, badge(700.0, 600.0));
+        assert!(place.above);
+        assert_eq!(center(&place), 740.0);
+        assert_eq!(800.0 - place.padding.bottom, 600.0 - SOUND_PANEL_GAP);
+        // Сверху места нет — под значком.
+        let place = SoundPlace::new(window, badge(700.0, 120.0));
+        assert!(!place.above);
+        assert_eq!(place.padding.top, 144.0 + SOUND_PANEL_GAP);
+        // У края и в маленьком окне панель целиком внутри.
+        let place = SoundPlace::new(window, badge(1190.0, 744.0));
+        assert_eq!(
+            place.padding.left + place.width,
+            1280.0 - SOUND_PANEL_MARGIN
+        );
+        let place = SoundPlace::new(iced::Size::new(480.0, 300.0), badge(380.0, 244.0));
+        assert_eq!(place.padding.left, SOUND_PANEL_MARGIN);
+        assert_eq!(place.width, 480.0 - 2.0 * SOUND_PANEL_MARGIN);
     }
 
     #[test]

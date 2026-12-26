@@ -18,13 +18,34 @@ pub fn pointer<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     Element::new(Pointer {
         content: content.into(),
-        on_press: Box::new(on_press),
+        report: Report::Cursor(Box::new(on_press)),
     })
+}
+
+/// Обёртка кнопки, над которой открывается панель: при нажатии сообщает
+/// границы кнопки относительно курсора. Вместе с местом нажатия из
+/// [`pointer`] это границы в окне, даже если кнопка внутри прокрутки.
+pub fn anchor<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    on_press: impl Fn(Rectangle) -> Message + 'a,
+) -> Element<'a, Message> {
+    Element::new(Pointer {
+        content: content.into(),
+        report: Report::Bounds(Box::new(on_press)),
+    })
+}
+
+/// Что сообщать при нажатии.
+enum Report<'a, Message> {
+    /// Место курсора.
+    Cursor(Box<dyn Fn(Point) -> Message + 'a>),
+    /// Границы содержимого, если за начало координат взять курсор.
+    Bounds(Box<dyn Fn(Rectangle) -> Message + 'a>),
 }
 
 struct Pointer<'a, Message> {
     content: Element<'a, Message>,
-    on_press: Box<dyn Fn(Point) -> Message + 'a>,
+    report: Report<'a, Message>,
 }
 
 impl<Message> Widget<Message, Theme, iced::Renderer> for Pointer<'_, Message> {
@@ -68,11 +89,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Pointer<'_, Message> {
         viewport: &Rectangle,
     ) {
         // Сначала место, потом само нажатие: так окно знает, где открыть меню.
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left | mouse::Button::Right)) =
-            event
-            && let Some(position) = cursor.position()
+        if let Event::Mouse(mouse::Event::ButtonPressed(
+            mouse::Button::Left | mouse::Button::Right,
+        )) = event
         {
-            shell.publish((self.on_press)(position));
+            let bounds = layout.bounds();
+            let message = match &self.report {
+                Report::Cursor(on_press) => cursor.position().map(on_press),
+                Report::Bounds(on_press) => cursor
+                    .position_over(bounds)
+                    .map(|at| on_press(bounds - Vector::new(at.x, at.y))),
+            };
+            if let Some(message) = message {
+                shell.publish(message);
+            }
         }
         if let Some(child) = tree.children.first_mut() {
             self.content.as_widget_mut().update(
