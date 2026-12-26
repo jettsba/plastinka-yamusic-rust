@@ -1,8 +1,9 @@
 name: release
 
-# Единый релиз: по тегу vX.Y.Z собираются все четыре платформы, затем
-# создаётся ЧЕРНОВИК релиза со всеми файлами. Публикует черновик человек.
-# Подробности — в docs/RELEASING.md.
+# Единый релиз: по тегу vX.Y.Z собираются платформы, затем создаётся
+# ЧЕРНОВИК релиза со всеми файлами. Публикует черновик человек. Обычно это все
+# платформы; релиз только для ПК (первая запись changelog.json без `all` и
+# `android`) выходит без APK. Подробности — в docs/RELEASING.md.
 
 on:
   push:
@@ -29,6 +30,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       sha: ${{ steps.meta.outputs.sha }}
+      android: ${{ steps.meta.outputs.android }}
+      android_version: ${{ steps.meta.outputs.android_version }}
     steps:
       - name: Check tag format
         id: tag
@@ -60,6 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import json
           import os
           import re
           import sys
@@ -89,27 +93,40 @@ jobs:
           elif lock_versions[0] != version:
               fail(f"Cargo.lock: версия plastinka = {lock_versions[0]!r}, а тег требует {version!r}")
 
-          gradle_path = "android/app/build.gradle.kts"
-          with open(gradle_path, encoding="utf-8") as f:
-              gradle = f.read()
-          name_match = re.search(r'versionName\s*=\s*"([^"]*)"', gradle)
-          if name_match is None:
-              fail(f"{gradle_path}: не найден versionName")
-          elif name_match.group(1) != version:
-              fail(f"{gradle_path}: versionName = {name_match.group(1)!r}, а тег требует {version!r}")
-          code_match = re.search(r"versionCode\s*=\s*(\S+)", gradle)
-          if code_match is None:
-              fail(f"{gradle_path}: не найден versionCode")
-          elif not re.fullmatch(r"[0-9]+", code_match.group(1)) or int(code_match.group(1)) <= 0:
-              fail(f"{gradle_path}: versionCode = {code_match.group(1)!r}, нужно целое число больше нуля")
-
           # «Что нового» в программе и в заметках релиза — из одного файла.
-          import json
           changelog_path = "assets/changelog/changelog.json"
           with open(changelog_path, encoding="utf-8") as f:
               changelog = json.load(f)["releases"]
           if not changelog or changelog[0].get("version") != version:
               fail(f"{changelog_path}: первой должна идти запись {version!r}")
+
+          # Релиз только для ПК: в первой записи нет пунктов ни для всех
+          # (`all`), ни для телефона (`android`).
+          first = changelog[0] if changelog else {}
+          android = bool(first.get("all") or first.get("android"))
+
+          gradle_path = "android/app/build.gradle.kts"
+          with open(gradle_path, encoding="utf-8") as f:
+              gradle = f.read()
+          name_match = re.search(r'versionName\s*=\s*"([^"]*)"', gradle)
+          android_version = name_match.group(1) if name_match else None
+          if android_version is None:
+              fail(f"{gradle_path}: не найден versionName")
+          elif android:
+              if android_version != version:
+                  fail(f"{gradle_path}: versionName = {android_version!r}, а тег требует {version!r}")
+          elif android_version == version:
+              fail(
+                  f"{gradle_path}: versionName = {android_version!r}, но в записи {version} нет "
+                  "пунктов all и android: в релизе только для ПК версия Android не меняется"
+              )
+          elif android_version not in [r.get("version") for r in changelog[1:]]:
+              fail(f"{gradle_path}: versionName = {android_version!r}, такой версии нет в {changelog_path}")
+          code_match = re.search(r"versionCode\s*=\s*(\S+)", gradle)
+          if code_match is None:
+              fail(f"{gradle_path}: не найден versionCode")
+          elif not re.fullmatch(r"[0-9]+", code_match.group(1)) or int(code_match.group(1)) <= 0:
+              fail(f"{gradle_path}: versionCode = {code_match.group(1)!r}, нужно целое число больше нуля")
 
           if errors:
               sys.exit(1)
@@ -123,7 +140,11 @@ jobs:
               out.write(f"tag={tag}\n")
               out.write(f"version={version}\n")
               out.write(f"sha={sha}\n")
+              out.write(f"android={'true' if android else 'false'}\n")
+              out.write(f"android_version={android_version}\n")
           print(f"Версия {version}, коммит {sha}")
+          if not android:
+              print(f"Релиз только для ПК, Android остаётся на {android_version}")
           PY
 
   windows:
@@ -146,6 +167,7 @@ jobs:
 
   android:
     needs: version
+    if: needs.version.outputs.android == 'true'
     uses: ./.github/workflows/build-android.yml
     with:
       ref: ${{ needs.version.outputs.sha }}
@@ -153,6 +175,9 @@ jobs:
 
   release:
     needs: [version, windows, linux, macos, android]
+    # Пропущенный android (релиз только для ПК) не отменяет релиз, а упавшая
+    # или отменённая платформа — отменяет.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -161,7 +186,8 @@ jobs:
       MAIN_FILES: >-
         Plastinka.exe plastinka-linux-x86_64.tar.gz plastinka-linux-x86_64.pkg.tar.zst
         plastinka-linux-x86_64.deb plastinka-linux-x86_64.rpm plastinka-steam-deck.zip
-        plastinka-macos.zip plastinka-android.apk
+        plastinka-macos.zip
+        ${{ needs.version.outputs.android == 'true' && 'plastinka-android.apk' || '' }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -249,6 +275,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
+          ANDROID: ${{ needs.version.outputs.android }}
+          ANDROID_VERSION: ${{ needs.version.outputs.android_version }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/notes.md"
@@ -274,6 +302,7 @@ jobs:
             cat "$RUNNER_TEMP/whatsnew.md"
             printf '\n'
           } > "$notes"
+          repo_url="https://github.com/$GITHUB_REPOSITORY"
           cat >> "$notes" <<'NOTES'
           ## Файлы
 
@@ -284,9 +313,17 @@ jobs:
           | `plastinka-linux-x86_64.pkg.tar.zst` | Arch, CachyOS, Manjaro (pacman) |
           | `plastinka-linux-x86_64.deb` | Ubuntu, Debian и производные |
           | `plastinka-linux-x86_64.rpm` | Fedora |
-          | `plastinka-steam-deck.zip` | Steam Deck, плагин для Decky Loader |
-          | `plastinka-macos.zip` | macOS (Apple Silicon и Intel) |
-          | `plastinka-android.apk` | Android |
+          NOTES
+          printf '| `plastinka-steam-deck.zip` | Steam Deck, плагин для Decky Loader ([как установить](%s/blob/main/docs/STEAM-DECK.md)) |\n' \
+            "$repo_url" >> "$notes"
+          printf '| `plastinka-macos.zip` | macOS (Apple Silicon и Intel) |\n' >> "$notes"
+          if [ "$ANDROID" = "true" ]; then
+            printf '| `plastinka-android.apk` | Android |\n' >> "$notes"
+          else
+            printf '\nAndroid в этом выпуске не менялся, последняя версия — [%s](%s/releases/tag/v%s).\n' \
+              "$ANDROID_VERSION" "$repo_url" "$ANDROID_VERSION" >> "$notes"
+          fi
+          cat >> "$notes" <<'NOTES'
 
           Проверить загрузку: `sha256sum -c SHA256SUMS.txt`. Файлы `.sig` — подпись Ed25519, по ней встроенное автообновление проверяет, что файл собран здесь.
           NOTES

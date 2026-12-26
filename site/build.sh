@@ -1,21 +1,23 @@
 #!/bin/sh
 # Сборка сайта для GitHub Pages: страницы из site/, нужные скриншоты из
 # docs/screenshots, иконка из assets/app. Подставляет адрес сайта, версию
-# последнего релиза и дату. Файлы релиза (`dl/`, `latest.json`) докладывает
+# последнего релиза, версию Android (в релизе только для ПК нет APK, поэтому
+# она может отставать) и дату. Файлы релиза (`dl/`, `latest.json`) докладывает
 # pages.yml: в местной сборке ссылки на них никуда не ведут.
 #
-# Запуск: sh site/build.sh КАТАЛОГ АДРЕС_САЙТА ВЕРСИЯ
-# Пример: sh site/build.sh _site https://welcomeforalone.github.io/plastinka-yamusic-rust 1.0.0
+# Запуск: sh site/build.sh КАТАЛОГ АДРЕС_САЙТА ВЕРСИЯ ВЕРСИЯ_ANDROID
+# Пример: sh site/build.sh _site https://welcomeforalone.github.io/plastinka-yamusic-rust 1.0.4 1.0.3
 set -eu
 
-if [ $# -ne 3 ]; then
-  echo "Запуск: sh site/build.sh КАТАЛОГ АДРЕС_САЙТА ВЕРСИЯ" >&2
+if [ $# -ne 4 ]; then
+  echo "Запуск: sh site/build.sh КАТАЛОГ АДРЕС_САЙТА ВЕРСИЯ ВЕРСИЯ_ANDROID" >&2
   exit 2
 fi
 
 out=$1
 site_url=${2%/}
 version=$3
+android_version=$4
 root=$(cd "$(dirname "$0")/.." && pwd)
 lastmod=$(date -u +%Y-%m-%d)
 
@@ -36,6 +38,7 @@ done
 find "$out" -type f \( -name '*.html' -o -name '*.xml' -o -name '*.txt' \) -exec sed -i \
   -e "s|@SITE_URL@|$site_url|g" \
   -e "s|@VERSION@|$version|g" \
+  -e "s|@ANDROID_VERSION@|$android_version|g" \
   -e "s|@LASTMOD@|$lastmod|g" {} +
 
 if grep -rlI '@[A-Z_][A-Z_]*@' "$out"; then

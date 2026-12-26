@@ -54,7 +54,7 @@
 | **Linux** (x86_64, любой дистрибутив) | [plastinka-linux-x86_64.tar.gz](https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-linux-x86_64.tar.gz) | Распакуйте и выполните `sh install.sh` |
 | **Steam Deck** (плагин для Decky Loader) | [plastinka-steam-deck.zip](https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-steam-deck.zip) | Музыка в шторке поверх игр. [Как установить](docs/STEAM-DECK.md) |
 | **macOS** (Apple Silicon и Intel) | [plastinka-macos.zip](https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-macos.zip) | Распакуйте и перенесите `Plastinka.app` в «Программы» |
-| **Android 8.0+** | [plastinka-android.apk](https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-android.apk) | Откройте файл на телефоне и установите |
+| **Android 8.0+** | [plastinka-android.apk](https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/download/v1.0.3/plastinka-android.apk) | Версия 1.0.3. Откройте файл на телефоне и установите |
 
 **Arch, CachyOS, Manjaro — пакетом pacman.** Программа ставится и удаляется
 как обычный пакет, зависимости pacman подтянет сам:
@@ -322,6 +322,8 @@ FckCensor работает сразу, остальные включаете с�
   обложкой, FLAC без перекодирования. Только по вашей кнопке и только с
   подпиской.
 - **Трей, автозапуск и автообновление** (включается в настройках).
+- **Steam Deck** — плагин для Decky Loader: музыка в шторке игрового режима,
+  поверх игр. [Как установить](docs/STEAM-DECK.md).
 - **«Что нового»** — после обновления программа коротко рассказывает, что
   изменилось; весь список по версиям — в «Настройки → Что нового».
 

@@ -188,7 +188,7 @@ Unofficial client, not affiliated with Yandex LLC.
   - Windows (portable): https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/Plastinka.exe
   - Linux x86_64: https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-linux-x86_64.tar.gz
   - macOS (Universal): https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-macos.zip
-  - Android: https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/plastinka-android.apk
+  - Android (версия 1.0.3): https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/download/v1.0.3/plastinka-android.apk
   - Контрольные суммы: https://github.com/welcomeforalone/plastinka-yamusic-rust/releases/latest/download/SHA256SUMS.txt
 - **Issues (баги и предложения):** https://github.com/welcomeforalone/plastinka-yamusic-rust/issues
 - **Безопасность:** https://github.com/welcomeforalone/plastinka-yamusic-rust/blob/main/SECURITY.md

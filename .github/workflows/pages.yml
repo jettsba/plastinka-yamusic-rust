@@ -6,6 +6,8 @@
 # Рядом со страницами лежит зеркало последнего релиза: `latest.json` с его
 # тегом и `dl/<тег>/` с файлами. К нему приложение обращается, когда GitHub не
 # отвечает (src/update.rs, MIRROR), с него же качают по ссылкам на сайте.
+# Релиз только для ПК выходит без APK, поэтому APK берётся из последнего
+# релиза, где он есть, и лежит в `dl/<его тег>/`.
 #
 # Окружение github-pages разрешает публикацию только из main, а событие
 # release идёт на теге (v1.0.1 так и не опубликовался). Поэтому на release
@@ -61,8 +63,16 @@ jobs:
           SITE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
           tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
-          sh site/build.sh _site "$SITE_URL" "${tag#v}"
+          # Релизы идут от новых к старым; черновики и pre-release не берём.
+          android_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq 'map(select((.draft or .prerelease | not) and any(.assets[]; .name == "plastinka-android.apk"))) | .[0].tag_name // empty')
+          if [ -z "$android_tag" ]; then
+            echo "::error::Ни в одном опубликованном релизе нет plastinka-android.apk"
+            exit 1
+          fi
+          sh site/build.sh _site "$SITE_URL" "${tag#v}" "${android_tag#v}"
           echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "ANDROID_TAG=$android_tag" >> "$GITHUB_ENV"
 
       # Не скачалось — сайт не публикуется и остаётся прежним: вместе с ним и
       # прежнее зеркало, целое.
@@ -70,12 +80,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "_site/dl/$TAG"
-          for file in Plastinka.exe plastinka-linux-x86_64.tar.gz plastinka-macos.zip plastinka-android.apk; do
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "_site/dl/$TAG" \
-              --pattern "$file" --pattern "$file.sha256" --pattern "$file.sig"
-            (cd "_site/dl/$TAG" && sha256sum --check "$file.sha256" && test -s "$file.sig")
+          # mirror ТЕГ ФАЙЛ: файл релиза с суммой и подписью в dl/ТЕГ/
+          mirror() {
+            mkdir -p "_site/dl/$1"
+            gh release download "$1" --repo "$GITHUB_REPOSITORY" --dir "_site/dl/$1" \
+              --pattern "$2" --pattern "$2.sha256" --pattern "$2.sig"
+            (cd "_site/dl/$1" && sha256sum --check "$2.sha256" && test -s "$2.sig")
+          }
+          for file in Plastinka.exe plastinka-linux-x86_64.tar.gz plastinka-macos.zip; do
+            mirror "$TAG" "$file"
           done
+          mirror "$ANDROID_TAG" plastinka-android.apk
           printf '{"tag_name":"%s"}\n' "$TAG" > _site/latest.json
 
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
