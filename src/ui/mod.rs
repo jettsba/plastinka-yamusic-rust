@@ -11,6 +11,7 @@ mod dark;
 mod drag_pulse;
 mod ellipsis;
 mod filter;
+mod fit;
 #[cfg(debug_assertions)]
 mod fps;
 mod gate;
@@ -102,7 +103,7 @@ pub fn run(launch: Launch) -> iced::Result {
 fn window_settings() -> window::Settings {
     let settings = window::Settings {
         size: Size::new(1280.0, 800.0),
-        min_size: Some(Size::new(960.0, 600.0)),
+        min_size: Some(fit::MIN_SIZE),
         // Свой заголовок окна: системная рамка не нужна. В macOS наоборот:
         // системная рамка нужна ради кнопок «светофора» (см. `main_platform_specific`).
         decorations: cfg!(target_os = "macos"),
@@ -739,7 +740,7 @@ impl App {
         let (main_window, open_main) = if start_hidden {
             (None, Task::none())
         } else {
-            let (id, open) = window::open(window_settings());
+            let (id, open) = window::open(fit::prepare(window_settings(), 1.0));
             (Some(id), open.map(|id| Message::WindowOpened(Some(id))))
         };
         let app = Self {
@@ -1156,7 +1157,14 @@ impl App {
             Message::WindowOpened(id) => {
                 self.window = id;
                 return id.map_or_else(Task::none, |id| {
+                    // Спрятанное до открытия окно не показываем.
+                    let reveal = if self.hidden {
+                        Task::none()
+                    } else {
+                        fit::show(id, self.scale_factor(id))
+                    };
                     Task::batch([
+                        reveal,
                         window::size(id).map(Message::WindowResized),
                         window::run(id, native_handle).map(Message::NativeHandle),
                         window::scale_factor(id).map(Message::Dpi),
@@ -2128,15 +2136,15 @@ impl App {
         let was_hidden = std::mem::replace(&mut self.hidden, false);
         self.apply_paused();
         let Some(id) = self.window else {
-            // Последний размер: `self.size` в единицах раскладки, окну нужны
-            // логические единицы, то есть с учётом масштаба программы.
+            // Последний размер. `self.size` — в единицах раскладки: на масштаб
+            // программы iced умножает `settings.size` сам.
             let mut settings = window_settings();
             let scale = self.prefs.scale as f32 / 100.0;
-            let size = Size::new(self.size.width * scale, self.size.height * scale);
+            let size = self.size;
             if size.width.is_finite() && size.height.is_finite() && size.width > 0.0 {
                 settings.size = size;
             }
-            let (id, open) = window::open(settings);
+            let (id, open) = window::open(fit::prepare(settings, scale));
             self.window = Some(id);
             return open.map(|id| Message::WindowOpened(Some(id)));
         };
