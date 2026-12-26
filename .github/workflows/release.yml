@@ -160,8 +160,8 @@ jobs:
     env:
       MAIN_FILES: >-
         Plastinka.exe plastinka-linux-x86_64.tar.gz plastinka-linux-x86_64.pkg.tar.zst
-        plastinka-linux-x86_64.deb plastinka-linux-x86_64.rpm plastinka-macos.zip
-        plastinka-android.apk
+        plastinka-linux-x86_64.deb plastinka-linux-x86_64.rpm plastinka-steam-deck.zip
+        plastinka-macos.zip plastinka-android.apk
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -284,6 +284,7 @@ jobs:
           | `plastinka-linux-x86_64.pkg.tar.zst` | Arch, CachyOS, Manjaro (pacman) |
           | `plastinka-linux-x86_64.deb` | Ubuntu, Debian и производные |
           | `plastinka-linux-x86_64.rpm` | Fedora |
+          | `plastinka-steam-deck.zip` | Steam Deck, плагин для Decky Loader |
           | `plastinka-macos.zip` | macOS (Apple Silicon и Intel) |
           | `plastinka-android.apk` | Android |
 

@@ -3670,6 +3670,7 @@ dependencies = [
  "directories",
  "hmac",
  "iced",
+ "iced_runtime",
  "if-addrs",
  "image",
  "keyring-core",

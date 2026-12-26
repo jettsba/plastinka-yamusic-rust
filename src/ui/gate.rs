@@ -25,6 +25,10 @@ use crate::{APP_NAME, DISCLAIMER};
 
 /// Где оформить подписку.
 const PLUS_URL: &str = "https://plus.yandex.ru";
+/// Текст «нет сети»: окно и плагин.
+pub(super) const OFFLINE_TEXT: &str =
+    "Не получилось связаться с сервером Яндекса. Проверьте сеть или прокси.";
+
 /// Поля внутри карточки диалога.
 const CARD_PAD: f32 = 24.0;
 /// Просвет между карточкой и краем окна, не меньше.
@@ -292,8 +296,7 @@ pub fn loading<'a>(caption: &'a str, turn: f32) -> Element<'a, Message> {
 pub fn problem<'a>(problem: &'a Problem, now: Instant) -> Element<'a, Message> {
     let (badge_icon, body) = match problem.kind {
         FailureKind::Offline => {
-            let mut body =
-                "Не получилось связаться с сервером Яндекса. Проверьте сеть или прокси.".to_owned();
+            let mut body = OFFLINE_TEXT.to_owned();
             if let Some(at) = problem.retry_at {
                 let left = at.saturating_duration_since(now).as_secs_f32().ceil();
                 body.push_str(&format!(" Новая попытка через {left:.0} с."));
@@ -528,9 +531,10 @@ fn code_box<'a>(code: Option<&DeviceCode>, copyable: bool, turn: f32) -> Element
 
 // ---------------------------------------------------------------- подписка
 
-pub fn paywall<'a>(paywall: &'a Paywall, turn: f32) -> Element<'a, Message> {
-    let name = paywall.status.account().name();
-    let (title, body, hint) = match paywall.status.subscription() {
+/// Заголовок, текст и подсказка экрана «Нужна подписка»: окно и плагин.
+pub(super) fn paywall_texts(status: &AccountStatus) -> (&'static str, String, &'static str) {
+    let name = status.account().name();
+    match status.subscription() {
         Subscription::Missing { can_start_trial } => {
             let mut body = format!(
                 "{APP_NAME} воспроизводит музыку только при активной подписке Яндекс Плюс. \
@@ -567,7 +571,11 @@ pub fn paywall<'a>(paywall: &'a Paywall, turn: f32) -> Element<'a, Message> {
             ),
             "Попробуйте проверить снова через минуту.",
         ),
-    };
+    }
+}
+
+pub fn paywall<'a>(paywall: &'a Paywall, turn: f32) -> Element<'a, Message> {
+    let (title, body, hint) = paywall_texts(&paywall.status);
     let mut content = column![
         widgets::badge(Icon::Lock, theme::accent(), theme::accent_soft()),
         widgets::heading(title.to_owned(), body),

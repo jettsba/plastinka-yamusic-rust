@@ -21,6 +21,7 @@
 | `src/instance.rs`, `src/tray.rs`, `src/autostart.rs` | Один экземпляр (блокировка файла и канал «показать»), значок в трее с меню, автозапуск вместе с системой |
 | `src/ui/settings` | Экран «Настройки»: каркас, навигация и поиск (`mod`), элементы управления (`controls`), страницы (`pages`), страница эквалайзера и её логика (`eq_page`), виджет полос (`eq_bands`) |
 | `src/ui` | Окно на iced: экраны входа и подписки (`gate`), главное окно и полноэкранный плеер (`library`), страницы и поиск (`library/pages`, `library/browse`), очередь (`queue`), обложки и размытый фон (`covers`), анимации (`anim`), спектр (`visualizer`), текст песни (`library/lyrics`, прокрутка в `lyrics_view`), тема, иконки, общие виджеты |
+| `src/ui/deck`, `src/ui/library/deck.rs` | Плеер без окна для плагина Steam Deck (команда `deck`): типы сообщений (`proto`), состояния и переходы (`core`), stdin, сигналы и фоновые работы (`mod`); `library/deck.rs` переводит состояние библиотеки в сообщения панели, а команды — в сообщения библиотеки |
 | `docs/api` | Спецификации API: эндпоинты, поля ответов, протокол «Слушать вместе» |
 | `assets/fonts` | Шрифт Inter (SIL OFL 1.1), урезан до нужных символов (`assets/fonts/SUBSET.md`), встроен в бинарник |
 | `assets/icons` | Иконки Lucide (ISC, `LICENSE-lucide.txt`) и свои в том же стиле, встроены в бинарник |
@@ -28,6 +29,7 @@
 | `build.rs` | Вшивает иконку и сведения о версии в `Plastinka.exe` (Windows) |
 | `android` | Клиент для Android: данные и API (`data`), сервис воспроизведения, эквалайзер, нормализация и спектр (`playback`), экраны на Compose (`ui`), скачивание: чистое ядро без `android.*` — форматы, теги, имена, очередь, исполнитель задания (`download`), и SAF, OkHttp, держатель очереди и служба с уведомлением (`download/platform`) |
 | `packaging` | Ярлык `.desktop` и `install.sh` для Linux-архива, `Info.plist` для `Plastinka.app` в macOS |
+| `packaging/decky` | Плагин Steam Deck для Decky Loader: панель (`index.js`), запуск плеера (`main.py`), сборка архива (`build.py`), формат сообщений (`PROTOCOL.md`) |
 | `.github/workflows` | Сборки по push в `main` (`build-windows.yml`, `build-linux.yml`, `build-macos.yml`, `build-android.yml`) и выпуск релиза по тегу (`release.yml`, см. [RELEASING.md](RELEASING.md)) |
 
 

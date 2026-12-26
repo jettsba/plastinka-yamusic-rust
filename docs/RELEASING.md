@@ -11,6 +11,7 @@
 | `plastinka-linux-x86_64.pkg.tar.zst` | Arch, CachyOS, Manjaro (pacman) |
 | `plastinka-linux-x86_64.deb` | Ubuntu, Debian и производные |
 | `plastinka-linux-x86_64.rpm` | Fedora |
+| `plastinka-steam-deck.zip` | Steam Deck, плагин для Decky Loader ([STEAM-DECK.md](STEAM-DECK.md)) |
 | `plastinka-macos.zip` | macOS (Apple Silicon и Intel), внутри `Plastinka.app` |
 | `plastinka-android.apk` | Android |
 | `<файл>.sha256` у каждого файла | контрольная сумма файла |
@@ -21,7 +22,7 @@
 `releases/latest/download/…` из документации. Менять их можно только вместе с
 кодом автообновления и документацией.
 
-Пакеты pacman, deb и rpm собирает `build-linux.yml` из готового бинарника
+Пакеты pacman, deb, rpm и плагин Steam Deck собирает `build-linux.yml` из готового бинарника
 (см. `docs/BUILDING.md`): версию берёт из `Cargo.toml`, PKGBUILD — из
 `packaging/aur/plastinka-bin`. Job `arch-package` падает, если закоммиченный
 `.SRCINFO` не соответствует своему PKGBUILD.

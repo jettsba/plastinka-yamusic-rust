@@ -1131,6 +1131,18 @@ impl Library {
         self.wave_start()
     }
 
+    /// Для плагина Steam Deck: запускается ли волна и чем кончился запуск,
+    /// если неудачей. Пока волна играет, прежней ошибки на экране нет.
+    pub(super) fn wave_start_state(&self) -> (bool, Option<String>) {
+        let error = match &self.wave.phase {
+            _ if self.in_wave() => None,
+            Phase::Failed(failure) => Some(format!("Не удалось запустить волну: {}", failure.text)),
+            Phase::Empty => Some("Волна пока не нашла треков. Попробуйте позже.".to_owned()),
+            Phase::Idle | Phase::Starting => None,
+        };
+        (matches!(self.wave.phase, Phase::Starting), error)
+    }
+
     /// Подпись волны для таблетки.
     pub(super) fn wave_label(&self) -> String {
         wave_caption(self.wave.seed.as_ref(), &self.wave.settings)

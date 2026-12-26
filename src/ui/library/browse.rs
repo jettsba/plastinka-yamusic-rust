@@ -2350,7 +2350,7 @@ fn play_fab<'a>(message: Option<App>) -> Element<'a, App> {
 }
 
 /// Что написать, когда поиск ничего не нашёл.
-fn empty_search_text(query: &str, tab: SearchKind) -> String {
+pub(super) fn empty_search_text(query: &str, tab: SearchKind) -> String {
     match tab {
         SearchKind::All => format!("По запросу «{query}» ничего не найдено."),
         _ => format!("По запросу «{query}» нет: {}.", tab.title().to_lowercase()),
@@ -2485,13 +2485,8 @@ fn card<'a>(
         .into()
 }
 
-fn album_card<'a>(
-    library: &Library,
-    covers: &'a Covers,
-    album: &AlbumCard,
-    side: f32,
-) -> Element<'a, App> {
-    let artists = library.album_artists(album);
+/// Подпись альбома: вид (кроме обычного), год и исполнители.
+pub(super) fn album_note(album: &AlbumCard, artists: &[ArtistRef]) -> String {
     let mut parts = Vec::new();
     if album.kind != AlbumKind::Album {
         parts.push(album.kind.title().to_owned());
@@ -2502,6 +2497,16 @@ fn album_card<'a>(
     if !artists.is_empty() {
         parts.push(api::artists_text(artists));
     }
+    parts.join(" · ")
+}
+
+fn album_card<'a>(
+    library: &Library,
+    covers: &'a Covers,
+    album: &AlbumCard,
+    side: f32,
+) -> Element<'a, App> {
+    let note = album_note(album, library.album_artists(album));
     card(
         widgets::cover(
             art(covers, Grade::Medium, library.album_cover(album), &album.id),
@@ -2510,7 +2515,7 @@ fn album_card<'a>(
         ),
         side,
         library.album_title(album),
-        caption(parts.join(" · ")),
+        caption(note),
         Target::Album(album.id.clone()),
     )
 }
@@ -2535,7 +2540,7 @@ fn artist_card<'a>(covers: &'a Covers, artist: &'a ArtistCard, side: f32) -> Ele
 }
 
 /// Подпись исполнителя: сколько у него треков, если сервис прислал.
-fn artist_note(artist: &ArtistCard) -> String {
+pub(super) fn artist_note(artist: &ArtistCard) -> String {
     match artist.tracks {
         Some(tracks) if tracks > 0 => {
             let tracks = usize::try_from(tracks).unwrap_or(usize::MAX);
@@ -2637,11 +2642,8 @@ fn caption<'a>(text: String) -> Element<'a, App> {
     theme::line(text, Style::Secondary, theme::text_secondary()).into()
 }
 
-fn playlist_card<'a>(
-    covers: &'a Covers,
-    playlist: &'a PlaylistCard,
-    side: f32,
-) -> Element<'a, App> {
+/// Подпись плейлиста: описание или владелец, затем число треков.
+pub(super) fn playlist_note(playlist: &PlaylistCard) -> String {
     let mut parts = Vec::new();
     if let Some(note) = &playlist.note {
         parts.push(note.clone());
@@ -2653,6 +2655,14 @@ fn playlist_card<'a>(
         let count = usize::try_from(count).unwrap_or(usize::MAX);
         parts.push(format!("{count} {}", texts::tracks_word(count)));
     }
+    parts.join(" · ")
+}
+
+fn playlist_card<'a>(
+    covers: &'a Covers,
+    playlist: &'a PlaylistCard,
+    side: f32,
+) -> Element<'a, App> {
     let seed = format!("{}:{}", playlist.owner, playlist.kind);
     card(
         widgets::cover(
@@ -2662,7 +2672,7 @@ fn playlist_card<'a>(
         ),
         side,
         playlist.title.clone(),
-        caption(parts.join(" · ")),
+        caption(playlist_note(playlist)),
         Target::Playlist {
             owner: playlist.owner.clone(),
             kind: playlist.kind.clone(),

@@ -137,6 +137,9 @@ enum Command {
     /// О программе и где лежат её данные
     #[command(help_template = HELP_TEMPLATE)]
     About,
+    /// Плеер для плагина Steam Deck: команды и состояние — строками JSON
+    #[command(hide = true, help_template = HELP_TEMPLATE)]
+    Deck,
     /// Отладка: принимает ли Yandex DataSync токен Музыки. Только чтение
     #[cfg(debug_assertions)]
     #[command(name = "datasync-check", hide = true, help_template = HELP_TEMPLATE)]
@@ -209,6 +212,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    // У плагина Steam Deck свой рантайм и свой выход.
+    if matches!(cli.command, Some(Command::Deck)) {
+        return plastinka::ui::deck::run();
     }
     // `#[tokio::main]` паникует, если среда не запустилась, поэтому собираем её сами.
     let result = match tokio::runtime::Builder::new_multi_thread()
@@ -334,8 +341,8 @@ async fn run(cli: Cli) -> Result<(), CliError> {
         Some(Command::HistoryCheck) => history_check().await,
         #[cfg(debug_assertions)]
         Some(Command::HistorySyncCheck) => history_sync_check().await,
-        // Без команды открывается окно, сюда не доходим.
-        None => Ok(()),
+        // Окно и плеер плагина запускаются раньше, сюда не доходим.
+        Some(Command::Deck) | None => Ok(()),
     }
 }
 

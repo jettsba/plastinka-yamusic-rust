@@ -7,8 +7,9 @@ name: build-linux
 # В релиз файлы кладёт только release.yml.
 #
 # Кроме архива job'ы ниже из того же бинарника собирают и проверяют пакеты:
-# pacman (.pkg.tar.zst), .deb и .rpm. Имена файлов постоянные, чтобы работали
-# ссылки releases/latest/download/…: версии в имени нет.
+# pacman (.pkg.tar.zst), .deb, .rpm и плагин Steam Deck (.zip). Имена файлов
+# постоянные, чтобы работали ссылки releases/latest/download/…: версии в имени
+# нет.
 
 on:
   push:
@@ -21,6 +22,7 @@ on:
       - "packaging/linux/**"
       - "packaging/aur/**"
       - "packaging/rpm/**"
+      - "packaging/decky/**"
       - ".github/workflows/build-linux.yml"
   workflow_dispatch:
   workflow_call:
@@ -477,3 +479,54 @@ jobs:
           test -f /usr/share/icons/hicolor/scalable/apps/plastinka.svg
           rpm -e plastinka
           test ! -e /usr/bin/Plastinka
+
+  # Плагин Steam Deck: zip для Decky Loader с бинарником той же сборки.
+  steam-deck-plugin:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plastinka-linux-x86_64
+          path: artifact
+
+      - name: Tests
+        run: |
+          python3 -m unittest discover -s packaging/decky/tests
+          node --test packaging/decky/tests/index.test.mjs
+
+      - name: Build zip
+        run: |
+          set -euxo pipefail
+          (cd artifact && sha256sum -c plastinka-linux-x86_64.tar.gz.sha256)
+          tar -xzf artifact/plastinka-linux-x86_64.tar.gz -C artifact
+          python3 packaging/decky/build.py artifact/plastinka-linux-x86_64/Plastinka plastinka-steam-deck.zip
+          sha256sum plastinka-steam-deck.zip > plastinka-steam-deck.zip.sha256
+          unzip -Z plastinka-steam-deck.zip
+
+      # Плеер из архива без хранилища паролей, как в игровом режиме: просит
+      # войти, а по концу ввода и по SIGTERM выходит сам с кодом 0.
+      - name: Run the player
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2t64
+          unzip -q plastinka-steam-deck.zip -d check
+          player=check/Plastinka/bin/Plastinka
+          sleep 8 | timeout 30 "$player" deck | tee messages
+          grep -q '"type":"hello"' messages
+          grep -q '"step":"idle"' messages
+          sleep 10 | timeout --preserve-status 5 "$player" deck
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plastinka-steam-deck
+          path: |
+            plastinka-steam-deck.zip
+            plastinka-steam-deck.zip.sha256
+          retention-days: 30

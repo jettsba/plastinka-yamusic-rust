@@ -13,18 +13,24 @@
 //! ничего не меняем.
 //!
 //! Ещё здесь [`pull_to_screen`]: окно, которое открылось за пределами всех
-//! мониторов (второй отключили), возвращается на экран.
+//! мониторов (второй отключили), возвращается на экран, и
+//! [`primary_work_area`]: место под окно на основном мониторе (см. `fit`).
 //!
 //! На других платформах функции пустые.
 
 #[cfg(windows)]
-pub use imp::{install, pull_to_screen};
+pub use imp::{install, primary_work_area, pull_to_screen};
 
 #[cfg(not(windows))]
 pub fn install(_hwnd: isize) {}
 
 #[cfg(not(windows))]
 pub fn pull_to_screen(_hwnd: isize) {}
+
+#[cfg(not(windows))]
+pub fn primary_work_area() -> Option<iced::Rectangle> {
+    None
+}
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -33,13 +39,15 @@ mod imp {
     use std::ffi::c_void;
     use std::ptr::null_mut;
 
+    use iced::{Point, Rectangle, Size};
     use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO,
-        MonitorFromWindow,
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     };
     use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowRect, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
@@ -160,6 +168,39 @@ mod imp {
         }
         // SAFETY: передаём то же сообщение следующему обработчику.
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    /// Рабочая область (без панели задач) основного монитора в логических
+    /// единицах. Процесс уже DPI-aware: winit делает это, создавая цикл
+    /// событий, то есть до `App::boot`.
+    pub fn primary_work_area() -> Option<Rectangle> {
+        // SAFETY: структура из целых чисел, нули для неё допустимы.
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = u32::try_from(size_of::<MONITORINFO>()).unwrap_or_default();
+        // SAFETY: запрос по точке, без условий; основной монитор есть всегда.
+        let monitor = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
+        // SAFETY: указатель на свою структуру с заполненным размером.
+        if unsafe { GetMonitorInfoW(monitor, &raw mut info) } == 0 {
+            return None;
+        }
+        let (mut dpi_x, mut dpi_y) = (0_u32, 0_u32);
+        // SAFETY: указатели на свои числа; неудачу показывает код возврата.
+        let status =
+            unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut dpi_x, &raw mut dpi_y) };
+        if status < 0 || dpi_x == 0 {
+            return None;
+        }
+        // Координаты экрана и DPI малы: потерь при переводе нет.
+        let scale = dpi_x as f32 / 96.0;
+        let logical = |points: i32| points as f32 / scale;
+        let work = info.rcWork;
+        Some(Rectangle::new(
+            Point::new(logical(work.left), logical(work.top)),
+            Size::new(
+                logical(work.right.saturating_sub(work.left)),
+                logical(work.bottom.saturating_sub(work.top)),
+            ),
+        ))
     }
 
     /// Место окна размером `size` посередине рабочей области `work`; что не
