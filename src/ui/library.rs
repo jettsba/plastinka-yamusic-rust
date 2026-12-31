@@ -21,6 +21,8 @@ mod pages;
 mod plugins;
 mod queue_panel;
 mod restore;
+#[cfg(test)]
+mod startup_trim_tests;
 mod together;
 mod track_menu;
 #[cfg(test)]

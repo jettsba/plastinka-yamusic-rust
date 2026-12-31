@@ -523,6 +523,9 @@ pub enum Message {
     Minimized(Option<bool>),
     /// Окно не на виду уже [`trim::TRIM_AFTER`]: пора отдать системе память.
     TrimMemory,
+    /// Главный экран на виду уже [`trim::STARTUP_AFTER`]: пора отдать память,
+    /// нужную только для запуска.
+    TrimStartup,
     /// Развёрнуто ли окно и режим окна — для скругления углов в Linux.
     Maximized(bool),
     WindowMode(window::Mode),
@@ -641,6 +644,8 @@ pub struct App {
     /// Неиспользуемая память уже отдана системе (см. `trim`); снова — только
     /// после того, как окно побывает на виду.
     trimmed: bool,
+    /// Память, нужная только для запуска, уже отдана (один раз за запуск).
+    startup_trimmed: bool,
     /// Какое окно приложения (главное или мини-плеер) сейчас в фокусе. Сначала
     /// ни одно: фокус сообщает winit (`Focused`). Без фокуса декоративные
     /// анимации не рисуются (см. `frames_wanted`).
@@ -756,6 +761,7 @@ impl App {
             minimized: false,
             hidden: start_hidden,
             trimmed: false,
+            startup_trimmed: false,
             focus: None,
             tray: None,
             dpi: 1.0,
@@ -902,6 +908,7 @@ impl App {
                 | Message::Focus(..)
                 | Message::MiniMoved(..)
                 | Message::TrimMemory
+                | Message::TrimStartup
         );
         let task = self.handle(message);
         let task = Task::batch([task, self.sync_mini()]);
@@ -1283,6 +1290,13 @@ impl App {
                 if self.trim_due() {
                     trim::release();
                     self.trimmed = true;
+                }
+            }
+            Message::TrimStartup => {
+                // Пока сообщение шло, окно могли спрятать.
+                if self.startup_trim_due() {
+                    trim::release();
+                    self.startup_trimmed = true;
                 }
             }
             Message::Maximized(maximized) => self.maximized = maximized,
@@ -2221,6 +2235,12 @@ impl App {
         trim::due(self.paused(), self.mini.is_some(), self.trimmed, loading)
     }
 
+    /// Пора ли отдать системе память, нужную только для запуска (см. `trim`).
+    fn startup_trim_due(&self) -> bool {
+        let main = matches!(self.screen, Screen::Main(_));
+        trim::startup_due(main, self.paused(), self.startup_trimmed)
+    }
+
     fn apply_paused(&mut self) {
         let paused = self.paused();
         if !paused {
@@ -2790,6 +2810,11 @@ impl App {
         // Окно не на виду: один раз, чуть погодя, отдаём системе память.
         if self.trim_due() {
             subscriptions.push(iced::time::every(trim::TRIM_AFTER).map(|_| Message::TrimMemory));
+        }
+        // Главный экран показан: один раз за запуск, когда он догрузился.
+        if self.startup_trim_due() {
+            subscriptions
+                .push(iced::time::every(trim::STARTUP_AFTER).map(|_| Message::TrimStartup));
         }
         // Положение мини-плеера запоминаем, только пока оно открыто.
         if self.mini.is_some() {
