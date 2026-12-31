@@ -23,6 +23,8 @@ mod queue_panel;
 mod restore;
 mod together;
 mod track_menu;
+#[cfg(test)]
+mod trim_tests;
 mod wave;
 
 use std::collections::HashSet;

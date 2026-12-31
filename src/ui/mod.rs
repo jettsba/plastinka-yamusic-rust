@@ -34,6 +34,7 @@ mod queue_store;
 mod scroll;
 mod settings;
 mod theme;
+mod trim;
 mod updates;
 mod visualizer;
 mod widgets;
@@ -520,6 +521,8 @@ pub enum Message {
     WindowResized(Size),
     /// Свёрнуто ли окно (`None` — платформа не ответила, считаем «нет»).
     Minimized(Option<bool>),
+    /// Окно не на виду уже [`trim::TRIM_AFTER`]: пора отдать системе память.
+    TrimMemory,
     /// Развёрнуто ли окно и режим окна — для скругления углов в Linux.
     Maximized(bool),
     WindowMode(window::Mode),
@@ -635,6 +638,9 @@ pub struct App {
     /// Главное окно спрятано в трей (его нет на экране). Для перерисовок это
     /// то же, что свёрнутое окно.
     hidden: bool,
+    /// Неиспользуемая память уже отдана системе (см. `trim`); снова — только
+    /// после того, как окно побывает на виду.
+    trimmed: bool,
     /// Какое окно приложения (главное или мини-плеер) сейчас в фокусе. Сначала
     /// ни одно: фокус сообщает winit (`Focused`). Без фокуса декоративные
     /// анимации не рисуются (см. `frames_wanted`).
@@ -749,6 +755,7 @@ impl App {
             size: window_settings().size,
             minimized: false,
             hidden: start_hidden,
+            trimmed: false,
             focus: None,
             tray: None,
             dpi: 1.0,
@@ -890,7 +897,11 @@ impl App {
         // Кадры и секундные тики статус не меняют.
         let discord_relevant = !matches!(
             message,
-            Message::Frame(_) | Message::Tick(_) | Message::Focus(..) | Message::MiniMoved(..)
+            Message::Frame(_)
+                | Message::Tick(_)
+                | Message::Focus(..)
+                | Message::MiniMoved(..)
+                | Message::TrimMemory
         );
         let task = self.handle(message);
         let task = Task::batch([task, self.sync_mini()]);
@@ -1266,6 +1277,13 @@ impl App {
             Message::Minimized(state) => {
                 self.minimized = state.unwrap_or(false);
                 self.apply_paused();
+            }
+            Message::TrimMemory => {
+                // Пока сообщение шло, окно могли показать.
+                if self.trim_due() {
+                    trim::release();
+                    self.trimmed = true;
+                }
             }
             Message::Maximized(maximized) => self.maximized = maximized,
             Message::WindowMode(mode) => self.fullscreen = mode == window::Mode::Fullscreen,
@@ -2197,8 +2215,17 @@ impl App {
         }
     }
 
+    /// Пора ли отдать системе неиспользуемую память (см. `trim`).
+    fn trim_due(&self) -> bool {
+        let loading = matches!(self.screen, Screen::Starting | Screen::Checking);
+        trim::due(self.paused(), self.mini.is_some(), self.trimmed, loading)
+    }
+
     fn apply_paused(&mut self) {
         let paused = self.paused();
+        if !paused {
+            self.trimmed = false;
+        }
         #[cfg(debug_assertions)]
         fps::set_minimized(paused);
         // Окно не на виду серию дней не отмечает.
@@ -2759,6 +2786,10 @@ impl App {
         // Автопроверка обновлений раз в 6 часов (первая — при запуске).
         if self.auto_update_on() {
             subscriptions.push(iced::time::every(UPDATE_EVERY).map(|_| Message::UpdateAuto));
+        }
+        // Окно не на виду: один раз, чуть погодя, отдаём системе память.
+        if self.trim_due() {
+            subscriptions.push(iced::time::every(trim::TRIM_AFTER).map(|_| Message::TrimMemory));
         }
         // Положение мини-плеера запоминаем, только пока оно открыто.
         if self.mini.is_some() {
