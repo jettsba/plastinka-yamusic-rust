@@ -26,3 +26,18 @@ fn empty_app_id_starts_nothing() {
         assert!(Rpc::start("").is_none());
     }
 }
+
+// Уронит: пауза перед переподключением не замечает закрытия канала — тогда при
+// выходе без запущенного Discord задача не завершается сама.
+#[tokio::test]
+async fn reconnect_pause_ends_when_the_channel_closes() {
+    let (tx, mut rx) = watch::channel(State::default());
+    assert!(!wait_or_closed(&mut rx, Duration::from_millis(20)).await);
+    drop(tx);
+    let closed = tokio::time::timeout(
+        Duration::from_secs(5),
+        wait_or_closed(&mut rx, Duration::from_secs(60)),
+    )
+    .await;
+    assert_eq!(closed.ok(), Some(true));
+}
