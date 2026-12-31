@@ -168,7 +168,19 @@ impl Compositor {
                     ),
                     required_features: wgpu::Features::empty(),
                     required_limits: required_limits.clone(),
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
+                    // Plastinka: на DX12 блоки видеопамяти по 4 МБ вместо 8.
+                    // В Vulkan `Manual` взял бы остальные настройки от
+                    // `Performance`, поэтому там всё по-прежнему.
+                    memory_hints: if adapter.get_info().backend
+                        == wgpu::Backend::Dx12
+                    {
+                        wgpu::MemoryHints::Manual {
+                            suballocated_device_memory_block_size: (4 << 20)
+                                ..(4 << 20),
+                        }
+                    } else {
+                        wgpu::MemoryHints::MemoryUsage
+                    },
                     trace: wgpu::Trace::Off,
                     experimental_features: wgpu::ExperimentalFeatures::disabled(
                     ),
