@@ -292,6 +292,15 @@ impl Cache {
             .map(|entry| (entry, self.atlas.bind_group()))
     }
 
+    /// Plastinka: освобождение пустых слоёв общего атласа, до подготовки кадра.
+    pub fn shrink(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        self.atlas.shrink(device, encoder);
+    }
+
     pub fn trim(&mut self) {
         #[cfg(feature = "image")]
         {
@@ -419,6 +428,14 @@ mod worker {
     use std::sync::Arc;
     use std::sync::mpsc;
     use std::thread;
+    use std::time::Duration;
+
+    // Plastinka: кусок пояса 256 КБ вместо 4 МБ. Пояс свои куски не
+    // освобождает, поэтому после простоя заменяется новым.
+    const BELT_CHUNK: u64 = 256 * 1024;
+    /// Plastinka: сколько ждать новых заданий, прежде чем отпустить пояс.
+    /// Пока задания идут (например, при прокрутке), он не пересоздаётся.
+    const BELT_IDLE: Duration = Duration::from_secs(1);
 
     pub struct Worker {
         jobs: mpsc::SyncSender<Job>,
@@ -445,7 +462,7 @@ mod worker {
                 backend,
                 texture_layout,
                 shell: shell.clone(),
-                belt: wgpu::util::StagingBelt::new(4 * 1024 * 1024),
+                belt: wgpu::util::StagingBelt::new(BELT_CHUNK),
                 jobs: jobs_receiver,
                 output: work_sender,
                 quit: quit_receiver,
@@ -528,14 +545,37 @@ mod worker {
 
     impl Instance {
         fn run(mut self) {
+            // Plastinka: были ли загрузки с последней замены пояса.
+            let mut belt_used = false;
+
             loop {
                 if self.quit.try_recv().is_ok() {
                     return;
                 }
 
-                let Ok(job) = self.jobs.recv() else {
-                    return;
+                let job = if belt_used {
+                    match self.jobs.recv_timeout(BELT_IDLE) {
+                        Ok(job) => job,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            self.belt =
+                                wgpu::util::StagingBelt::new(BELT_CHUNK);
+                            belt_used = false;
+                            // Освободить отпущенные буферы без нового кадра.
+                            let _ = self.device.poll(wgpu::PollType::Poll);
+                            continue;
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    }
+                } else {
+                    let Ok(job) = self.jobs.recv() else {
+                        return;
+                    };
+
+                    job
                 };
+
+                belt_used |=
+                    matches!(job, Job::Load(_) | Job::Upload { .. });
 
                 match job {
                     Job::Load(handle) => {

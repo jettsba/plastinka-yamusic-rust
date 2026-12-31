@@ -12,7 +12,9 @@ use bytemuck::{Pod, Zeroable};
 
 use std::mem;
 
-const INITIAL_INSTANCES: usize = 2_000;
+// Plastinka: было 2000 — по буферу на сплошные и на градиентные прямоугольники
+// в каждом слое интерфейса. Буфер растёт сам до степени двойки по размеру.
+const INITIAL_INSTANCES: usize = 64;
 
 /// The properties of a quad.
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]

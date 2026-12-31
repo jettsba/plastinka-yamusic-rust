@@ -143,6 +143,12 @@ impl Renderer {
             },
         );
 
+        // Plastinka: пустые слои атласа убираются до подготовки кадра.
+        #[cfg(any(feature = "svg", feature = "image"))]
+        self.image_cache
+            .borrow_mut()
+            .shrink(&self.engine.device, &mut encoder);
+
         self.prepare(&mut encoder, viewport);
         self.render(&mut encoder, target, clear_color, viewport);
 

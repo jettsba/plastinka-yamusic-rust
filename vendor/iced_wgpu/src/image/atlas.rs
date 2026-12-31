@@ -10,10 +10,28 @@ pub use layer::Layer;
 
 use allocator::Allocator;
 
-pub const DEFAULT_SIZE: u32 = 2048;
+/// Plastinka: сторона общего атласа (SVG-значки и картинки из RGBA) вместо
+/// 2048. Обложки из файлов получают свои текстуры и сюда не попадают; если
+/// места не хватит, добавится слой, а пустой позже уберётся.
+///
+/// Ограничение: картинка из RGBA шире или выше этого режется на части по
+/// слоям, и на стыке виден шов. В Plastinka таких нет (обложки до 600,
+/// аватар до 256, фон 48); появится крупнее — увеличить константу.
+/// Значение — степень двойки: при 1216, 1280 и 1536 значки и картинки
+/// отличались от прежних на 1–2 единицы цвета.
+pub const DEFAULT_SIZE: u32 = 1024;
+
+/// Plastinka: сколько пустые хвостовые слои ждут перед освобождением, чтобы
+/// при листании текстура не пересоздавалась туда-сюда.
+const SHRINK_DELAY: Duration = Duration::from_secs(3);
 pub const MAX_SIZE: u32 = 2048;
 
+/// Plastinka: загрузки крупнее этого идут через временный буфер, а не через
+/// пояс: пояс создаёт под них отдельный кусок и держит его всегда.
+const BELT_LIMIT: usize = 128 * 1024;
+
 use crate::core::Size;
+use crate::core::time::{Duration, Instant};
 use crate::graphics::color;
 
 use std::sync::Arc;
@@ -27,6 +45,8 @@ pub struct Atlas {
     texture_bind_group: Arc<wgpu::BindGroup>,
     texture_layout: wgpu::BindGroupLayout,
     layers: Vec<Layer>,
+    /// Plastinka: с какого момента в конце есть пустые слои.
+    surplus_since: Option<Instant>,
 }
 
 impl Atlas {
@@ -100,6 +120,7 @@ impl Atlas {
             texture_bind_group: Arc::new(texture_bind_group),
             texture_layout,
             layers,
+            surplus_since: None,
         }
     }
 
@@ -331,11 +352,26 @@ impl Atlas {
         let total_bytes =
             bytes_per_row * (height + padding.height * 2) as usize;
 
-        let buffer_slice = belt.allocate(
-            wgpu::BufferSize::new(total_bytes as u64).unwrap(),
-            wgpu::BufferSize::new(8 * 4).unwrap(),
-            device,
-        );
+        // Plastinka: большой картинке — свой буфер на одну загрузку. Он
+        // освобождается, когда видеокарта выполнит копирование.
+        let temporary = (total_bytes > BELT_LIMIT).then(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("iced_wgpu::image temporary upload buffer"),
+                size: total_bytes as u64,
+                usage: wgpu::BufferUsages::MAP_WRITE
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: true,
+            })
+        });
+
+        let buffer_slice = match &temporary {
+            Some(buffer) => buffer.slice(..),
+            None => belt.allocate(
+                wgpu::BufferSize::new(total_bytes as u64).unwrap(),
+                wgpu::BufferSize::new(8 * 4).unwrap(),
+                device,
+            ),
+        };
 
         const PIXEL: usize = 4;
 
@@ -410,6 +446,10 @@ impl Atlas {
             }
         }
 
+        // Plastinka: запись закончена; временный буфер надо снять с отображения
+        // до отправки команд.
+        drop(fragment);
+
         // Copy actual image
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
@@ -436,6 +476,10 @@ impl Atlas {
                 depth_or_array_layers: 1,
             },
         );
+
+        if let Some(buffer) = &temporary {
+            buffer.unmap();
+        }
     }
 
     fn grow(
@@ -449,6 +493,57 @@ impl Atlas {
             return;
         }
 
+        let amount_to_copy = self.layers.len() - amount;
+        self.replace_texture(amount_to_copy, device, encoder, backend);
+    }
+
+    /// Plastinka: убирает пустые слои в конце, если они пустуют дольше
+    /// [`SHRINK_DELAY`]. Вызывать до подготовки кадра: текстура и bind group
+    /// заменяются.
+    pub fn shrink(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        // На GL текстуре-массиву нужно не меньше двух слоёв (см. `with_size`).
+        let minimum = if self.backend == wgpu::Backend::Gl {
+            2
+        } else {
+            1
+        };
+
+        let used = self
+            .layers
+            .iter()
+            .rposition(|layer| !layer.is_empty())
+            .map_or(0, |last| last + 1)
+            .max(minimum);
+
+        if used >= self.layers.len() {
+            self.surplus_since = None;
+            return;
+        }
+
+        let since = *self.surplus_since.get_or_insert_with(Instant::now);
+
+        if since.elapsed() < SHRINK_DELAY {
+            return;
+        }
+
+        self.surplus_since = None;
+        self.layers.truncate(used);
+        self.replace_texture(used, device, encoder, self.backend);
+    }
+
+    /// Plastinka: новая текстура по числу слоёв с копией занятых из первых
+    /// `amount_to_copy` (вынесено из `grow` для `shrink`).
+    fn replace_texture(
+        &mut self,
+        amount_to_copy: usize,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        backend: wgpu::Backend,
+    ) {
         // On the GL backend if layers.len() is a multiple of 6 we need to help wgpu figure out that this texture
         // is still a `GL_TEXTURE_2D_ARRAY` rather than `GL_TEXTURE_CUBE_MAP` or `GL_TEXTURE_CUBE_ARRAY`.
         // This will over-allocate some unused memory on GL, but it's better than not being able to
@@ -481,8 +576,6 @@ impl Atlas {
                 | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-
-        let amount_to_copy = self.layers.len() - amount;
 
         for (i, layer) in
             self.layers.iter_mut().take(amount_to_copy).enumerate()
