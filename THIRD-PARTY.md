@@ -10,6 +10,7 @@ Plastinka распространяется под [GPL-3.0-or-later](LICENSE). �
 | Шрифт Inter (урезан до нужных символов) | `assets/fonts` | SIL OFL 1.1, `assets/fonts/LICENSE-Inter.txt` | https://github.com/rsms/inter |
 | Иконки Lucide и свои в том же стиле | `assets/icons` | ISC, `assets/icons/LICENSE-lucide.txt` | https://github.com/lucide-icons/lucide |
 | Symphonia (декодеры MP3, AAC, FLAC, Vorbis, PCM) | крейты `symphonia-*` | MPL-2.0, код не изменён | https://github.com/pdeljanov/Symphonia |
+| iced_wgpu (своя копия с правками ради памяти) | `vendor/iced_wgpu`, отличия — `PATCHES.md` | MIT, `vendor/iced_wgpu/LICENSE` | https://github.com/iced-rs/iced |
 | Остальные крейты Rust | `Cargo.lock` | MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0 и подобные | crates.io |
 | Библиотеки Android (AndroidX, Compose, Media3, Kotlin) | `android/gradle/libs.versions.toml` | Apache-2.0 | https://developer.android.com |
 

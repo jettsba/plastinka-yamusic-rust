@@ -78,6 +78,11 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "
 toml = "1.2.0"
 uuid = { version = "1.29.0", features = ["v4"] }
 
+# Своя копия iced_wgpu (MIT): меньше памяти на буферы и видеопамяти. Что изменено и
+# как обновлять — `vendor/iced_wgpu/PATCHES.md`.
+[patch.crates-io]
+iced_wgpu = { path = "vendor/iced_wgpu" }
+
 # Релиз: меньше бинарник. LTO на весь граф и одна единица кодогенерации
 # выкидывают неиспользуемый код зависимостей, `strip` убирает таблицу символов.
 # `panic` остаётся `unwind` (решение пользователя): паника в фоновом потоке

@@ -19,6 +19,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "assets/**"
+      - "vendor/**"
       - "packaging/linux/**"
       - "packaging/aur/**"
       - "packaging/rpm/**"

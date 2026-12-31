@@ -12,6 +12,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "assets/**"
+      - "vendor/**"
       - "packaging/macos/**"
       - ".github/workflows/build-macos.yml"
   workflow_dispatch:
