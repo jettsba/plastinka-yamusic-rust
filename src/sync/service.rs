@@ -1168,4 +1168,6 @@ impl Drop for Service {
 }
 
 #[cfg(test)]
+mod memory_tests;
+#[cfg(test)]
 mod tests;

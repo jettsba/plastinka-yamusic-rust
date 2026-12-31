@@ -1338,6 +1338,8 @@ impl Library {
 }
 
 #[cfg(test)]
+mod window_memory_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -36,6 +36,8 @@ mod fake;
 mod local;
 #[cfg(test)]
 mod measure;
+#[cfg(test)]
+mod memory_tests;
 mod output;
 
 use std::hash::{Hash, Hasher};

@@ -313,6 +313,8 @@ async fn session(
 }
 
 #[cfg(test)]
+mod memory_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::discord::Track;
