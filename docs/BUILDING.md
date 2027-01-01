@@ -287,7 +287,8 @@ PLASTINKA_KEYRING_SERVICE=plastinka-test PLASTINKA_TEST_TOKEN=fake-token-for-tes
 (`cd android && ./gradlew :app:testDebugUnitTest`: порядок источников текстов,
 разбор Genius, часы подсветки, подписи «Далее», сверка индекса очереди,
 нажатие на «Недавно играли»). Общий список проверок руками — в конце
-[ANDROID.md](ANDROID.md), здесь — сценарии этапа 4.
+[ANDROID.md](ANDROID.md) (облик «Дорожка» — первые пункты), здесь — сценарии
+этапа 4.
 
 | Сценарий | Как |
 |---|---|
