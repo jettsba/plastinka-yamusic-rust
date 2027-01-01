@@ -2,13 +2,13 @@
 
 Шрифты в этой папке — Inter 4.1 (SIL OFL 1.1, без зарезервированного имени),
 урезанные до нужных символов: так бинарник легче примерно на 850 КБ. Regular, Medium
-и SemiBold — для текста, Inter Display Bold (тот же Inter с плотными пробелами и
-мелкими деталями) — для крупных заголовков. Глифов было 2937, стало
-1546 в каждом начертании. Хинтинг, кернинг (GPOS) и подстановки по умолчанию
+и SemiBold — для текста, Bold и ExtraBold — для текста песни, Inter Display Bold (тот
+же Inter с плотными пробелами и мелкими деталями) — для крупных заголовков.
+Глифов было 2937, стало 1546 в каждом начертании. Хинтинг, кернинг (GPOS) и подстановки по умолчанию
 (`liga`, `calt`, `ccmp`, `locl`, `mark`, `mkmk`) сохранены. Все записи `name`
-тоже сохранены (ID 16 и 17 нужны, чтобы Medium и SemiBold находились как семейство
-«Inter»). Убраны только названия стилистических наборов (ID 256 и дальше): самих
-наборов в урезанном шрифте нет.
+тоже сохранены (ID 16 и 17 нужны, чтобы Medium, SemiBold и ExtraBold находились как
+семейство «Inter»). Убраны только названия стилистических наборов (ID 256 и дальше):
+самих наборов в урезанном шрифте нет.
 
 Символы, которых нет в урезанном шрифте (греческий, иероглифы и прочее), cosmic-text
 берёт из системных шрифтов.
@@ -36,7 +36,7 @@
 python -m venv $env:TEMP\ft
 & $env:TEMP\ft\Scripts\pip install fonttools
 $u = 'U+0020-007E,U+00A0-00FF,U+0100-024F,U+02B0-02FF,U+0300-036F,U+0400-052F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2100-214F,U+2190-21FF,U+2200-22FF,U+25A0-25FF'
-foreach ($f in 'Inter-Regular','Inter-Medium','Inter-SemiBold','InterDisplay-Bold') {
+foreach ($f in 'Inter-Regular','Inter-Medium','Inter-SemiBold','Inter-Bold','Inter-ExtraBold','InterDisplay-Bold') {
   & $env:TEMP\ft\Scripts\pyftsubset "$f.ttf" --unicodes=$u --name-IDs='*' --name-languages='*' --name-legacy --output-file="assets/fonts/$f.ttf"
 }
 Remove-Item -Recurse -Force $env:TEMP\ft

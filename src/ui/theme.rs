@@ -960,12 +960,14 @@ pub fn accent_soft() -> Color {
 // ---------------------------------------------------------------- шрифты
 
 /// Inter Regular, Medium и Semi Bold, для крупных надписей — Inter Display Bold
-/// (тот же Inter, нарисованный для больших размеров: плотнее). Кладутся в
-/// бинарник.
-pub const FONTS: [&[u8]; 4] = [
+/// (тот же Inter, нарисованный для больших размеров: плотнее), для текста песни —
+/// Inter Bold и Extra Bold. Кладутся в бинарник.
+pub const FONTS: [&[u8]; 6] = [
     include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../../assets/fonts/Inter-Medium.ttf"),
     include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-Bold.ttf"),
+    include_bytes!("../../assets/fonts/Inter-ExtraBold.ttf"),
     include_bytes!("../../assets/fonts/InterDisplay-Bold.ttf"),
 ];
 
@@ -976,6 +978,14 @@ pub const MEDIUM: Font = Font {
 };
 pub const SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
+    ..REGULAR
+};
+pub const BOLD: Font = Font {
+    weight: font::Weight::Bold,
+    ..REGULAR
+};
+pub const EXTRABOLD: Font = Font {
+    weight: font::Weight::ExtraBold,
     ..REGULAR
 };
 pub const DISPLAY: Font = Font {
@@ -1024,6 +1034,8 @@ pub enum Style {
     /// Строка песни в полноэкранном плеере: в обычном и в узком окне.
     Lyrics,
     LyricsNarrow,
+    /// Строка песни в панели справа.
+    LyricsPanel,
 }
 
 impl Style {
@@ -1043,8 +1055,9 @@ impl Style {
             Self::Caption => (12.0, 16.0, REGULAR),
             Self::CaptionStrong => (12.0, 16.0, SEMIBOLD),
             Self::Code => (36.0, 44.0, DISPLAY),
-            Self::Lyrics => (32.0, 40.0, SEMIBOLD),
-            Self::LyricsNarrow => (25.0, 32.0, SEMIBOLD),
+            Self::Lyrics => (32.0, 40.0, EXTRABOLD),
+            Self::LyricsNarrow => (25.0, 32.0, EXTRABOLD),
+            Self::LyricsPanel => (20.0, 26.0, BOLD),
         }
     }
 }

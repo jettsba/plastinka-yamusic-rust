@@ -398,7 +398,8 @@ impl Library {
                     theme::Tone::Dark => PANEL,
                     theme::Tone::Light => PANEL_LIGHT,
                 };
-                let (body, footer) = self.lyrics_content(Style::Title, line_colors(shades), turn);
+                let (body, footer) =
+                    self.lyrics_content(Style::LyricsPanel, line_colors(shades), turn);
                 let footer = footer.map(|footer| {
                     container(footer.view(theme::text_tertiary())).padding(Padding {
                         top: 12.0,
@@ -524,7 +525,7 @@ impl Library {
         colors: Colors,
     ) -> Element<'a, App> {
         // В полноэкранном плеере поля вокруг текста уже есть.
-        let pad = if matches!(style, Style::Title) {
+        let pad = if matches!(style, Style::LyricsPanel) {
             PAD
         } else {
             0.0
