@@ -3178,15 +3178,15 @@ async fn save_prefs(
 ) -> Result<(), Failure> {
     let path = AppDirs::discover()?.config_file();
     storage::blocking(move || {
-        let mut config = Config::load(&path)?;
-        prefs.write(&mut config);
-        plugins.write(&mut config.plugins);
-        config.set_equalizer(&eq);
-        wave_settings.write(&mut config.wave_settings);
-        mini_prefs.write(&mut config.mini_player);
-        config.sync = sync;
-        config.download_dir = download_dir.map(|dir| dir.to_string_lossy().into_owned());
-        config.save(&path)
+        Config::update(&path, |config| {
+            prefs.write(config);
+            plugins.write(&mut config.plugins);
+            config.set_equalizer(&eq);
+            wave_settings.write(&mut config.wave_settings);
+            mini_prefs.write(&mut config.mini_player);
+            config.sync = sync;
+            config.download_dir = download_dir.map(|dir| dir.to_string_lossy().into_owned());
+        })
     })
     .await
     .map_err(Failure::from)
@@ -3222,9 +3222,9 @@ impl WhatsNewStart {
 async fn mark_whats_new_seen() -> Result<(), Failure> {
     let path = AppDirs::discover()?.config_file();
     storage::blocking(move || {
-        let mut config = Config::load(&path)?;
-        config.whats_new_seen = Some(env!("CARGO_PKG_VERSION").to_owned());
-        config.save(&path)
+        Config::update(&path, |config| {
+            config.whats_new_seen = Some(env!("CARGO_PKG_VERSION").to_owned());
+        })
     })
     .await
     .map_err(Failure::from)
@@ -3242,12 +3242,10 @@ async fn prepare_login(
 ) -> Result<(Arc<LoginSetup>, Arc<DeviceCode>), Failure> {
     let config_path = AppDirs::discover()?.config_file();
     let (config, device_id) = storage::blocking(move || {
-        let mut config = Config::load(&config_path)?;
-        let (device_id, created) = config.ensure_device_id();
-        if created {
-            config.save(&config_path)?;
-        }
-        Ok((config, device_id))
+        Config::update(&config_path, |config| {
+            let (device_id, _) = config.ensure_device_id();
+            (config.clone(), device_id)
+        })
     })
     .await?;
     let store = storage::blocking(|| {

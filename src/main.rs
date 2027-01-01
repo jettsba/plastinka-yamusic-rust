@@ -360,12 +360,10 @@ fn warn(text: impl Display) {
 async fn login() -> Result<(), CliError> {
     let config_path = AppDirs::discover()?.config_file();
     let (config, device_id) = storage::blocking(move || {
-        let mut config = Config::load(&config_path)?;
-        let (device_id, created) = config.ensure_device_id();
-        if created {
-            config.save(&config_path)?;
-        }
-        Ok((config, device_id))
+        Config::update(&config_path, |config| {
+            let (device_id, _) = config.ensure_device_id();
+            (config.clone(), device_id)
+        })
     })
     .await?;
     // Хранилище проверяем до входа: без него незачем просить пользователя

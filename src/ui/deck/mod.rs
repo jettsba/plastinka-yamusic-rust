@@ -358,12 +358,10 @@ async fn request_code(
     let http = http.ok_or_else(|| failed("не удалось подготовить сетевое соединение"))?;
     let path = AppDirs::discover()?.config_file();
     let (config, device_id) = storage::blocking(move || {
-        let mut config = Config::load(&path)?;
-        let (device_id, created) = config.ensure_device_id();
-        if created {
-            config.save(&path)?;
-        }
-        Ok((config, device_id))
+        Config::update(&path, |config| {
+            let (device_id, _) = config.ensure_device_id();
+            (config.clone(), device_id)
+        })
     })
     .await?;
     let app = OAuthApp::from_config(&config);
