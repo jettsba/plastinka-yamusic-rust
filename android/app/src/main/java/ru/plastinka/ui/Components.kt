@@ -101,7 +101,7 @@ fun openUrl(context: Context, url: String) {
     }
 }
 
-/** Текст со стилем и цветом из шкалы макета. */
+/** Текст со стилем [PlType] и цветом темы. */
 @Composable
 fun PlText(
     text: String,
@@ -606,7 +606,7 @@ fun BackBar(onBack: () -> Unit, height: Dp = 52.dp) {
     }
 }
 
-/** Шеврон «дальше» из макета: 16×16, контур (6,3)-(11,8)-(6,13), линия 1,6, скруглённые концы. */
+/** Шеврон «дальше»: 16×16, контур (6,3)-(11,8)-(6,13), линия 1,6, скруглённые концы. */
 @Composable
 fun Chevron(modifier: Modifier = Modifier, color: Color = Pl.text3) {
     Canvas(modifier.size(16.dp)) {

@@ -439,7 +439,7 @@ fun SubscriptionRequiredScreen(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 PlText(account.displayName, PlType.bodyStrong, maxLines = 1)
-                PlText("Подписка Плюс не подтверждена", PlType.caption, Pl.error, maxLines = 1)
+                PlText("Плюс не подтверждён", PlType.caption, Pl.error, maxLines = 1)
             }
         }
         Spacer(Modifier.height(20.dp))

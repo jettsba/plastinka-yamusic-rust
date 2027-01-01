@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -223,6 +227,33 @@ internal fun startsMenuGroup(previous: MenuAction?, action: MenuAction): Boolean
 /** Плитки, которые сами закрывают лист: «Нравится» остаётся открытым — можно переключать. */
 private fun MenuTile.closesSheet(): Boolean = this != MenuTile.Like
 
+private val MenuTile.caption: String
+    get() = when (this) {
+        MenuTile.Like -> "Нравится"
+        MenuTile.Dislike -> "Не нравится"
+        MenuTile.Share -> "Поделиться"
+        MenuTile.Download -> "Скачать"
+    }
+
+private val TILE_GAP = 8.dp
+private val TILE_PAD = 3.dp
+
+/**
+ * Стиль подписей плиток при ширине ряда [width]: на узком экране и при крупном шрифте все подписи
+ * вместе становятся мельче, чтобы ни одна не обрезалась.
+ */
+@Composable
+private fun rememberTileStyle(tiles: List<MenuTile>, width: Dp): TextStyle {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = PlType.caption
+    return remember(tiles, width, density, measurer) {
+        val room = with(density) { ((width - TILE_GAP * (tiles.size - 1)) / tiles.size.coerceAtLeast(1) - TILE_PAD * 2).toPx() }
+        val widest = tiles.maxOfOrNull { measurer.measure(it.caption, style, maxLines = 1).size.width } ?: 0
+        if (widest <= room) style else style.copy(fontSize = style.fontSize * (room / widest).coerceIn(0.7f, 1f))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TrackMenuSheet(
@@ -258,38 +289,35 @@ private fun TrackMenuSheet(
                 }
             }
             // Ряд плиток одинаковой ширины.
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (tile in tiles) {
-                    val (icon, label, color) = when (tile) {
-                        MenuTile.Like -> Triple(
-                            if (isLiked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
-                            "Нравится",
-                            if (isLiked) Pl.accentText else Pl.text,
-                        )
-                        MenuTile.Dislike -> Triple(R.drawable.ic_dislike, "Не нравится", Pl.text)
-                        MenuTile.Share -> Triple(R.drawable.ic_share, "Поделиться", Pl.text)
-                        MenuTile.Download -> Triple(R.drawable.ic_download, "Скачать", Pl.text)
-                    }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .height(68.dp)
-                            .clip(RoundedCornerShape(Radius.card))
-                            .background(Pl.tint(0.07f))
-                            .clickable {
-                                onTile(tile)
-                                if (tile.closesSheet()) onDismiss()
-                            }
-                            .padding(horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        PlIcon(icon, 22.dp, color)
-                        Spacer(Modifier.height(6.dp))
-                        PlText(label, PlType.caption, Pl.text, maxLines = 1)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                val captions = rememberTileStyle(tiles, maxWidth)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TILE_GAP)) {
+                    for (tile in tiles) {
+                        val (icon, color) = when (tile) {
+                            MenuTile.Like ->
+                                if (isLiked) R.drawable.ic_heart_filled to Pl.accentText else R.drawable.ic_heart to Pl.text
+                            MenuTile.Dislike -> R.drawable.ic_dislike to Pl.text
+                            MenuTile.Share -> R.drawable.ic_share to Pl.text
+                            MenuTile.Download -> R.drawable.ic_download to Pl.text
+                        }
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(Radius.card))
+                                .background(Pl.tint(0.07f))
+                                .clickable {
+                                    onTile(tile)
+                                    if (tile.closesSheet()) onDismiss()
+                                }
+                                .padding(horizontal = TILE_PAD),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            PlIcon(icon, 22.dp, color)
+                            Spacer(Modifier.height(6.dp))
+                            PlText(tile.caption, captions, Pl.text, maxLines = 1)
+                        }
                     }
                 }
             }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -164,12 +165,15 @@ private fun WaveTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val openRoute = LocalOpenRoute.current
-        // Зазоры даёт сам ряд. Подложка полупрозрачная, чтобы сквозь неё шёл фон волны.
-        HeaderStreak(
-            fill = Pl.surface1.copy(alpha = WAVE_PLATE_ALPHA),
-            trailingGap = 0.dp,
-            onOpen = openRoute?.let { open -> { open(CollectionRoute.ListenStats) } },
-        )
+        // Место не уже аватара: без серии таблетка всё равно стоит по центру.
+        Box(Modifier.widthIn(min = 36.dp)) {
+            // Зазоры даёт сам ряд. Подложка полупрозрачная, чтобы сквозь неё шёл фон волны.
+            HeaderStreak(
+                fill = Pl.surface1.copy(alpha = WAVE_PLATE_ALPHA),
+                trailingGap = 0.dp,
+                onOpen = openRoute?.let { open -> { open(CollectionRoute.ListenStats) } },
+            )
+        }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             WaveSettingsButton(model, player, label = label, onClose = onClose)
         }
@@ -261,7 +265,7 @@ private fun WaveStart(tint: Color, starting: Boolean, moving: Boolean, onStart: 
     PlText(
         if (starting) "Загружаем волну…" else "Бесконечный поток музыки под ваш вкус",
         PlType.secondary,
-        Pl.text2,
+        Pl.tint(0.78f),
         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         textAlign = TextAlign.Center,
     )
@@ -354,7 +358,9 @@ private fun WavePlaying(
                     // Волна по треку может ещё запускаться: крестик отменяет и этот запуск.
                     onClose = if (foreign || byTrack) ({ model.startWave(player, restart = byTrack) }) else null,
                 )
+                // Лишняя высота делится поровну: над обложкой и над спектром.
                 Spacer(Modifier.height(COVER_GAP))
+                Spacer(Modifier.weight(1f))
                 Box(
                     // Отсюда вылетает обложка полноэкранного плеера.
                     Modifier
@@ -395,7 +401,8 @@ private fun WavePlaying(
                     MarqueeText(
                         track.artistNames,
                         PlType.subhead,
-                        Pl.text2,
+                        // Фон под именем яркий: обычный второй цвет на нём терялся бы.
+                        Pl.tint(0.78f),
                         Modifier.padding(horizontal = 24.dp).then(links.artists),
                         textAlign = TextAlign.Center,
                     )

@@ -225,13 +225,10 @@ internal fun TrackLyricsSheet(track: Track, onDismiss: () -> Unit) {
 // ----------------------------------------------------------------- «О треке»
 
 /**
- * Строки листа «О треке» (подпись и значение). Что неизвестно — строки нет; год, жанр и лейбл
- * появляются, когда пришёл ответ сервиса ([details]).
+ * Строки листа «О треке» (подпись и значение); название и исполнители стоят в его шапке. Что
+ * неизвестно — строки нет; год, жанр и лейбл появляются, когда пришёл ответ сервиса ([details]).
  */
 internal fun aboutRows(track: Track, details: TrackDetails?): List<Pair<String, String>> = buildList {
-    add("Название" to track.title.ifEmpty { "Без названия" })
-    track.version?.let { add("Версия" to it) }
-    track.artistNames.takeIf { it.isNotEmpty() }?.let { add("Исполнители" to it) }
     track.albumTitle?.takeIf { it.isNotBlank() }?.let { add("Альбом" to it) }
     details?.year?.let { add("Год" to it.toString()) }
     details?.genre?.let { add("Жанр" to it) }
@@ -269,7 +266,18 @@ internal fun AboutSheet(track: Track, onDismiss: () -> Unit) {
                 .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PlText("О треке", PlType.title, maxLines = 1)
+            // Шапка как на десктопе: обложка, полное название и все исполнители.
+            Row(
+                Modifier.padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Cover(track.artUrl("300x300"), track.id, 96.dp, Radius.card)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PlText(track.displayTitle.ifEmpty { "Без названия" }, PlType.title)
+                    if (track.artistNames.isNotEmpty()) PlText(track.artistNames, PlType.body, Pl.text2)
+                }
+            }
             for ((label, value) in aboutRows(track, details)) {
                 // Подпись слева узкой колонкой, значение может занять несколько строк.
                 Row {

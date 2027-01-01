@@ -508,6 +508,9 @@ internal fun playerLayout(height: Float, fontScale: Float): PlayerLayout {
 /** Наименьшая сторона обложки в плеере. */
 private val COVER_MIN = 96.dp
 
+/** Высота всего, кроме обложки, когда плеер прокручивается: остаток экрана достаётся ей. */
+private val SCROLL_REST = 344.dp
+
 @Composable
 internal fun FullPlayer(
     queue: QueueHolder.State,
@@ -661,7 +664,7 @@ internal fun FullPlayer(
                 Modifier
                     .then(
                         if (scrolls) {
-                            Modifier.height(COVER_MIN + coverTop + coverBottom)
+                            Modifier.height(maxOf(COVER_MIN, free - SCROLL_REST) + coverTop + coverBottom)
                         } else {
                             Modifier.weight(1f)
                         },
@@ -839,7 +842,7 @@ internal fun SoundSheet(onDismiss: () -> Unit) {
             PlText(
                 "Настройки звука",
                 PlType.title,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                modifier = Modifier.padding(start = PAGE_INSET, end = PAGE_INSET, bottom = 14.dp),
             )
             SoundSettingsContent()
         }
@@ -901,7 +904,7 @@ private fun QueueSheet(
             Column(Modifier.fillMaxSize()) {
                 // Шапка: заголовок с подписью и «Перемешать» (в волне перемешивания нет).
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET),
+                    Modifier.fillMaxWidth().padding(start = PAGE_INSET, end = PAGE_INSET, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -926,7 +929,7 @@ private fun QueueSheet(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
                     ) {
                         if (recent.isNotEmpty()) {
                             item(key = "recent-label") {

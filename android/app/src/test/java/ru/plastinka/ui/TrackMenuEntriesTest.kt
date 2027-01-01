@@ -101,7 +101,6 @@ class TrackMenuEntriesTest {
     @Test
     fun aboutRowsHideUnknownAndShowDetails() {
         val rows = aboutRows(track(), null).toMap()
-        assertEquals("Песня", rows["Название"])
         assertEquals("3:05", rows["Длительность"])
         assertEquals("42", rows["Номер трека"])
         assertFalse(rows.containsKey("Год"))
