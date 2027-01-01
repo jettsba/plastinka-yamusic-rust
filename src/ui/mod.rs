@@ -9,6 +9,7 @@ mod corners;
 pub(crate) mod covers;
 mod dark;
 pub mod deck;
+mod dock;
 mod drag_pulse;
 mod ellipsis;
 mod filter;
@@ -33,6 +34,7 @@ mod queue;
 mod queue_store;
 mod scroll;
 mod settings;
+mod switch;
 mod theme;
 mod trim;
 mod updates;
@@ -333,6 +335,8 @@ pub struct Prefs {
     pub auto_update: bool,
     /// Крестик прячет окно в трей (если трей есть).
     pub close_to_tray: bool,
+    /// Значок в трее, в macOS — в строке меню. Без него окно не прячется.
+    pub tray_icon: bool,
     /// Прослушивания с других устройств в «Истории» (общая база DataSync).
     pub history_sync: bool,
     /// Качество звука и нормализация громкости (раздел «Звук»).
@@ -364,6 +368,7 @@ impl Default for Prefs {
             visualizer: true,
             auto_update: false,
             close_to_tray: true,
+            tray_icon: true,
             history_sync: true,
             quality: AudioQuality::default(),
             normalize: false,
@@ -399,6 +404,7 @@ impl Prefs {
             visualizer: config.visualizer.unwrap_or(true),
             auto_update: config.auto_update.unwrap_or(false),
             close_to_tray: config.close_to_tray.unwrap_or(true),
+            tray_icon: config.tray_icon.unwrap_or(true),
             history_sync: config.history_sync.unwrap_or(true),
             quality: config
                 .audio_quality
@@ -446,6 +452,7 @@ impl Prefs {
         config.visualizer = Some(self.visualizer);
         config.auto_update = Some(self.auto_update);
         config.close_to_tray = Some(self.close_to_tray);
+        config.tray_icon = Some(self.tray_icon);
         config.history_sync = Some(self.history_sync);
         config.audio_quality = Some(self.quality.key().to_owned());
         config.normalize = Some(self.normalize);
@@ -524,6 +531,10 @@ pub enum Message {
     AutostartSet(bool, Result<(), String>),
     /// Переключатель «Сворачивать в трей при закрытии».
     ToggleCloseToTray,
+    /// Значок в трее (в macOS — в строке меню).
+    SetTrayIcon(bool),
+    /// Программа спрятана в док: не вернула ли её система.
+    DockCheck,
     WindowResized(Size),
     /// Свёрнуто ли окно (`None` — платформа не ответила, считаем «нет»).
     Minimized(Option<bool>),
@@ -651,6 +662,8 @@ pub struct App {
     /// Главное окно спрятано в трей (его нет на экране). Для перерисовок это
     /// то же, что свёрнутое окно.
     hidden: bool,
+    /// Спрятана вся программа, а не одно окно (macOS, см. [`dock`]).
+    docked: bool,
     /// Неиспользуемая память уже отдана системе (см. `trim`); снова — только
     /// после того, как окно побывает на виду.
     trimmed: bool,
@@ -687,6 +700,8 @@ pub struct App {
     page: Animation<bool>,
     /// Меню свёрнуто (плавно).
     sidebar: Animation<bool>,
+    /// Полоса заголовка над страницей: выдвинута, пока в ней есть таймер.
+    strip: Animation<bool>,
     /// Вид меню и внешний вид. Запоминаются в `config.toml`.
     prefs: Prefs,
     /// Громкость и «без звука»: переживают выход из аккаунта и из программы.
@@ -761,9 +776,11 @@ impl App {
             .ok()
             .map(|dirs| dirs.cache_dir().to_path_buf());
         let now = Instant::now();
+        // В macOS `--tray` (с ним запускает и автозапуск) не прячет окно: щелчок
+        // по доку не открыл бы окно, которого ещё нет.
         // С `--tray` окно не открывается совсем: его покажет значок в трее
         // (или сразу, если трей не создался, см. `Message::TrayInit`).
-        let start_hidden = launch().tray;
+        let start_hidden = launch().tray && !dock::RETURNS_WINDOW;
         let (main_window, open_main) = if start_hidden {
             (None, Task::none())
         } else {
@@ -775,6 +792,7 @@ impl App {
             size: window_settings().size,
             minimized: false,
             hidden: start_hidden,
+            docked: false,
             trimmed: false,
             startup_trimmed: false,
             focus: None,
@@ -794,6 +812,7 @@ impl App {
             toast_anim: anim::settled(false, anim::PANEL),
             page: anim::entering(anim::PAGE, now),
             sidebar: anim::settled(false, anim::PANEL),
+            strip: anim::settled(false, anim::PANEL),
             prefs: Prefs::default(),
             volume: library::VolumePrefs::default(),
             volume_unsaved: false,
@@ -839,7 +858,6 @@ impl App {
                 |_| Message::Noop,
             ),
             open_main,
-            Task::done(Message::TrayInit(0)),
             Task::perform(load_autostart(), Message::AutostartLoaded),
             Task::perform(load_token(), Message::TokenLoaded),
             iced::system::theme().map(Message::SystemTone),
@@ -1143,6 +1161,8 @@ impl App {
             || self.toast_anim.is_animating(now)
             || self.dialog_anim.is_animating(now)
             || self.covers.animating(now)
+            || self.strip.is_animating(now)
+            || self.settings.gliding(now)
             || match &self.screen {
                 Screen::Main(library) => library.transitioning(now),
                 _ => false,
@@ -1156,6 +1176,7 @@ impl App {
             now: self.now,
             page: anim::progress(&self.page, self.now),
             sidebar: library::SIDEBAR + (library::SIDEBAR_COLLAPSED - library::SIDEBAR) * collapsed,
+            top: page_top(anim::progress(&self.strip, self.now)),
         }
     }
 
@@ -1349,6 +1370,14 @@ impl App {
             Message::Minimize => return self.with_window(|id| window::minimize(id, true)),
             Message::CloseWindow => return self.request_close(),
             Message::Exit => return self.close(),
+            // Значок выключен в настройках (или его успели выключить между
+            // попытками): спрятанному окну вернуться неоткуда, показываем.
+            Message::TrayInit(_) if !self.prefs.tray_icon => {
+                if self.hidden {
+                    return self.show_window();
+                }
+            }
+            Message::TrayInit(_) if self.tray.is_some() => {}
             Message::TrayInit(attempt) => match tray::Tray::create() {
                 Ok(tray) => {
                     self.tray = Some(tray);
@@ -1402,6 +1431,12 @@ impl App {
                 let sync = self.history_sync_switched();
                 return Task::batch([save, sync]);
             }
+            Message::SetTrayIcon(tray_icon) => {
+                return self.change_prefs(Prefs {
+                    tray_icon,
+                    ..self.prefs
+                });
+            }
             Message::ToggleCloseToTray => {
                 let prefs = Prefs {
                     close_to_tray: !self.prefs.close_to_tray,
@@ -1421,10 +1456,18 @@ impl App {
             Message::Focus(id, focused) => {
                 if focused {
                     self.focus = Some(id);
+                    if self.window == Some(id) {
+                        self.back_from_dock();
+                    }
                 } else if self.focus == Some(id) {
                     self.focus = None;
                 }
                 self.sync_focus();
+            }
+            Message::DockCheck => {
+                if !dock::is_hidden() {
+                    self.back_from_dock();
+                }
             }
             Message::Frame(now) => {
                 self.now = now;
@@ -1550,12 +1593,23 @@ impl App {
                 self.sidebar = anim::settled(prefs.sidebar_collapsed, anim::PANEL);
                 self.apply_prefs(prefs);
                 let plugins = self.apply_plugins(plugins);
+                // Полоса сверху при запуске тоже встаёт сразу.
+                self.strip = anim::settled(self.plugins.title_shown(), anim::PANEL);
+                // Значок создаётся только теперь: он может быть выключен.
+                let tray = Task::done(Message::TrayInit(0));
                 let history = self.bind_history_sync();
                 let check = self.auto_update_check();
                 if rescaled {
-                    return Task::batch([plugins, history, check, whats_new, self.refresh_size()]);
+                    return Task::batch([
+                        plugins,
+                        tray,
+                        history,
+                        check,
+                        whats_new,
+                        self.refresh_size(),
+                    ]);
                 }
-                return Task::batch([plugins, history, check, whats_new]);
+                return Task::batch([plugins, tray, history, check, whats_new]);
             }
             Message::SetSyncEnabled(on) => {
                 self.sync_cfg.enabled = Some(on);
@@ -1864,6 +1918,8 @@ impl App {
     /// Новые настройки плагинов: окну — тоже.
     fn apply_plugins(&mut self, plugins: PluginSettings) -> Task<Message> {
         self.plugins = plugins;
+        self.strip
+            .go_mut(self.plugins.title_shown(), Instant::now());
         let Screen::Main(library) = &mut self.screen else {
             return Task::none();
         };
@@ -2023,8 +2079,18 @@ impl App {
 
     /// Новые настройки: применить и записать в `config.toml`.
     fn change_prefs(&mut self, prefs: Prefs) -> Task<Message> {
+        let icon = self.prefs.tray_icon;
         self.apply_prefs(prefs);
-        self.save_prefs()
+        let tray = if icon == prefs.tray_icon {
+            Task::none()
+        } else if prefs.tray_icon {
+            Task::done(Message::TrayInit(0))
+        } else {
+            self.tray = None;
+            self.settings.tray = false;
+            Task::none()
+        };
+        Task::batch([tray, self.save_prefs()])
     }
 
     /// Пишет настройки. Пока идёт запись, новая не начинается: иначе старая
@@ -2185,10 +2251,20 @@ impl App {
         )
     }
 
+    /// Систему просили вернуть программу (док, Cmd+Tab): окно уже на виду.
+    fn back_from_dock(&mut self) {
+        if std::mem::replace(&mut self.docked, false) {
+            self.hidden = false;
+            self.apply_paused();
+        }
+    }
+
     /// Крестик главного окна: с треем и включённой настройкой окно прячется
-    /// (музыка играет), иначе программа закрывается.
+    /// (музыка играет), иначе программа закрывается. В macOS трей не нужен:
+    /// окно возвращает док.
     fn request_close(&mut self) -> Task<Message> {
-        if self.tray.is_some() && self.prefs.close_to_tray && !self.closing {
+        let returns = dock::RETURNS_WINDOW || self.tray.is_some();
+        if returns && self.prefs.close_to_tray && !self.closing {
             return self.hide_window();
         }
         self.close()
@@ -2212,7 +2288,11 @@ impl App {
         if tray::hide_by_closing() {
             self.window = None;
             window::close(id)
+        } else if dock::RETURNS_WINDOW && self.mini.is_none() {
+            self.docked = true;
+            Task::future(async { dock::hide() }).discard()
         } else {
+            // С программой целиком пропал бы и мини-плеер.
             window::set_mode(id, window::Mode::Hidden)
         }
     }
@@ -2235,13 +2315,24 @@ impl App {
             self.window = Some(id);
             return open.map(|id| Message::WindowOpened(Some(id)));
         };
+        let docked = std::mem::replace(&mut self.docked, false);
         let mut tasks = Vec::new();
         if was_hidden {
             tasks.push(window::set_mode(id, window::Mode::Windowed));
         }
         tasks.push(window::minimize(id, false));
         tasks.push(window::gain_focus(id));
-        Task::batch(tasks)
+        let show = Task::batch(tasks);
+        if docked {
+            // Фокус winit даёт только видимому окну, а программа появляется не сразу.
+            let unhide = async {
+                dock::unhide();
+                tokio::time::sleep(dock::SHOWS_IN).await;
+            };
+            Task::future(unhide).discard().chain(show)
+        } else {
+            show
+        }
     }
 
     fn tray_action(&mut self, action: tray::Action) -> Task<Message> {
@@ -2385,6 +2476,17 @@ impl App {
             return match &mut self.screen {
                 Screen::Main(library) => library.focus_search(http).map(Message::Library),
                 _ => Task::none(),
+            };
+        }
+        // Cmd + W, тоже в любой раскладке: закрывает окно, которое в фокусе.
+        if cfg!(target_os = "macos")
+            && modifiers.command()
+            && physical_key == keyboard::key::Physical::Code(keyboard::key::Code::KeyW)
+        {
+            return if self.mini.is_some() && self.mini == self.focus {
+                self.close_mini(false)
+            } else {
+                self.request_close()
             };
         }
         match key.as_ref() {
@@ -2914,8 +3016,11 @@ impl App {
             subscriptions
                 .push(Subscription::run(instance::requests).map(|()| Message::ShowRequested));
         }
-        if self.tray.is_some() {
-            subscriptions.push(Subscription::run(tray::actions).map(Message::Tray));
+        // Всегда, а не пока есть значок: приёмник действий забирается один раз,
+        // и после «выключить и включить» меню значка молчало бы.
+        subscriptions.push(Subscription::run(tray::actions).map(Message::Tray));
+        if self.docked {
+            subscriptions.push(iced::time::every(dock::CHECK_EVERY).map(|_| Message::DockCheck));
         }
         if let Some(controls) = &self.media {
             subscriptions.push(
@@ -3027,7 +3132,18 @@ impl App {
             Screen::Main(library) => library.listen_title(),
             _ => None,
         };
-        let window = container(column![gate::title_bar(with_brand, timer), content])
+        let bar = gate::title_bar(with_brand, timer);
+        let body: Element<'a, Message> = if with_brand {
+            column![bar, content].into()
+        } else {
+            // Полоса лежит под содержимым: страница может заходить на неё, а
+            // пустое место сверху по-прежнему тянет окно.
+            stack![bar, content]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
+        };
+        let window = container(body)
             .width(Length::Fill)
             .height(Length::Fill)
             .style(|_| container::Style {
@@ -3067,7 +3183,7 @@ impl App {
                 layers = layers.push(dialog);
             }
             // Размер в единицах раскладки уже учитывает масштаб iced.
-            if let Some(menu) = library.wave_menu(self.now, self.size, self.moment().sidebar) {
+            if let Some(menu) = library.wave_menu(self.now, self.size, &self.moment()) {
                 layers = layers.push(menu);
             }
             if let Some(overlay) = library.overlay(self.now, self.size, &self.covers, self.turn()) {
@@ -3161,6 +3277,20 @@ pub struct Moment {
     pub page: f32,
     /// Ширина меню сейчас (меню сворачивается плавно).
     pub sidebar: f32,
+    /// Отступ страницы от верха окна, см. [`page_top`].
+    pub top: f32,
+}
+
+/// Отступ страницы от верха окна. `strip` — насколько выдвинута полоса
+/// заголовка (0…1). В macOS без таймера в заголовке страница поднимается до
+/// верха: кнопки окна стоят над меню, и пустая полоса над ней не нужна. В
+/// Windows и Linux кнопки справа, над самой страницей, там полоса всегда.
+fn page_top(strip: f32) -> f32 {
+    if cfg!(target_os = "macos") {
+        library::PAGE_GAP + (gate::TITLE_BAR_HEIGHT - library::PAGE_GAP) * strip
+    } else {
+        gate::TITLE_BAR_HEIGHT
+    }
 }
 
 /// Появление экрана: снизу на несколько пикселей и из черноты.

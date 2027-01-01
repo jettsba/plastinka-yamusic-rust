@@ -87,6 +87,11 @@ impl Default for PluginSettings {
 }
 
 impl PluginSettings {
+    /// Таймеру или серии нужна полоса заголовка окна.
+    pub fn title_shown(&self) -> bool {
+        self.listen_time && (self.listen_timer || self.listen_streak)
+    }
+
     pub fn from_config(config: &PluginsConfig) -> Self {
         let defaults = Self::default();
         Self {

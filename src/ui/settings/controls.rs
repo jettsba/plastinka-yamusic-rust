@@ -2,11 +2,12 @@
 //! сегменты, ползунок со значением и поле ввода.
 
 use iced::alignment::Horizontal;
-use iced::widget::{Space, button, column, container, row, slider, stack, text_input, toggler};
+use iced::widget::{Space, button, column, container, row, slider, stack, text_input};
 use iced::{Alignment, Border, Color, Element, Length, Padding};
 
 use crate::ui::Message as App;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::switch as sliding;
 use crate::ui::theme::{self, Style};
 use crate::ui::widgets::{self, Size};
 
@@ -100,44 +101,7 @@ pub fn switch_if<'a>(
     enabled: bool,
     on_toggle: impl Fn(bool) -> App + 'a,
 ) -> Element<'a, App> {
-    let toggle = toggler(on);
-    let toggle = if enabled {
-        toggle.on_toggle(on_toggle)
-    } else {
-        toggle
-    };
-    toggle
-        .size(22)
-        .style(|_, status| {
-            let (on, hovered) = match status {
-                toggler::Status::Active { is_toggled } => (is_toggled, false),
-                toggler::Status::Hovered { is_toggled } => (is_toggled, true),
-                toggler::Status::Disabled { is_toggled } => (is_toggled, false),
-            };
-            toggler::Style {
-                background: match (on, hovered) {
-                    (true, false) => theme::accent(),
-                    (true, true) => theme::accent_hover(),
-                    (false, false) => theme::surface_4(),
-                    (false, true) => theme::outline(),
-                }
-                .into(),
-                background_border_width: 0.0,
-                background_border_color: Color::TRANSPARENT,
-                foreground: (if on {
-                    theme::on_accent()
-                } else {
-                    theme::text_secondary()
-                })
-                .into(),
-                foreground_border_width: 0.0,
-                foreground_border_color: Color::TRANSPARENT,
-                text_color: None,
-                border_radius: None,
-                padding_ratio: 0.12,
-            }
-        })
-        .into()
+    sliding::switch(on, enabled.then(|| Box::new(on_toggle) as Box<_>))
 }
 
 /// Сегменты: выбор одного из нескольких значений в общей плашке.
@@ -149,12 +113,35 @@ pub fn segments<'a, T>(
 where
     T: Copy + PartialEq + 'a,
 {
+    segmented(items, selected, Some(on_select))
+}
+
+/// Неактивные сегменты: выбор виден, нажать нельзя.
+pub fn segments_off<'a, T>(
+    items: impl IntoIterator<Item = (T, &'a str)>,
+    selected: T,
+) -> Element<'a, App>
+where
+    T: Copy + PartialEq + 'a,
+{
+    segmented(items, selected, None::<fn(T) -> App>)
+}
+
+fn segmented<'a, T>(
+    items: impl IntoIterator<Item = (T, &'a str)>,
+    selected: T,
+    on_select: Option<impl Fn(T) -> App>,
+) -> Element<'a, App>
+where
+    T: Copy + PartialEq + 'a,
+{
     let buttons = items.into_iter().map(|(value, title)| {
         let chosen = value == selected;
-        let (font, color) = if chosen {
-            (Style::BodyStrong, theme::text_primary())
-        } else {
-            (Style::Body, theme::text_secondary())
+        let (font, color) = match (on_select.is_some(), chosen) {
+            (false, true) => (Style::BodyStrong, theme::text_disabled()),
+            (false, false) => (Style::Body, theme::text_disabled()),
+            (true, true) => (Style::BodyStrong, theme::text_primary()),
+            (true, false) => (Style::Body, theme::text_secondary()),
         };
         button(container(theme::line(title, font, color)).center_y(Length::Fill))
             .height(36)
@@ -170,7 +157,7 @@ where
                 border: Border::default().rounded(RADIUS - 2.0),
                 ..button::Style::default()
             })
-            .on_press(on_select(value))
+            .on_press_maybe(on_select.as_ref().map(|select| select(value)))
             .into()
     });
     container(row(buttons).spacing(2))

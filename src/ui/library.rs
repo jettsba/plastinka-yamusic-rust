@@ -118,8 +118,10 @@ pub const SIDEBAR_COLLAPSED: f32 = 72.0;
 /// Боковой отступ содержимого меню и сторона кнопки сворачивания.
 const SIDEBAR_PAD: f32 = 12.0;
 const NAV_RADIUS: f32 = 15.0;
+/// Полоска акцента стоит в поле слева от подсветки.
+const NAV_MARKER: f32 = -10.0;
 const PAGE_RADIUS: f32 = 24.0;
-const PAGE_GAP: f32 = 8.0;
+pub(super) const PAGE_GAP: f32 = 8.0;
 const TOGGLE: f32 = 32.0;
 /// Уже этой ширины меню показывает только иконки (пока сворачивается).
 const SIDEBAR_ICONS_BELOW: f32 = 150.0;
@@ -2350,6 +2352,7 @@ impl Library {
                     eq,
                     eq_name: &settings_state.eq_name,
                     width,
+                    now: moment.now,
                     pixel_scale: self.pixel_scale(prefs),
                     update: &settings_state.update,
                     tray: settings_state.tray,
@@ -2389,7 +2392,7 @@ impl Library {
             container(page)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(Padding::default().right(PAGE_GAP)),
+                .padding(Padding::default().top(moment.top).right(PAGE_GAP)),
             Space::new().height(1),
             self.player_bar(
                 covers,
@@ -2403,7 +2406,9 @@ impl Library {
         ]
         .width(Length::Fill);
         row![
-            self.sidebar(moment.sidebar, self.pixel_scale(prefs), moment.now),
+            // Над меню — полоса заголовка (в macOS с кнопками окна).
+            container(self.sidebar(moment.sidebar, self.pixel_scale(prefs), moment.now))
+                .padding(Padding::default().top(gate::TITLE_BAR_HEIGHT)),
             right
         ]
         .height(Length::Fill)
@@ -2686,6 +2691,7 @@ impl Library {
             glide,
             theme::surface_2(),
             NAV_RADIUS,
+            NAV_MARKER,
         );
         let menu = scrollable(scroll::at_least(menu, height))
             .direction(scrollable::Direction::Vertical(

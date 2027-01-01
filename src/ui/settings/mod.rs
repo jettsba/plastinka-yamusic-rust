@@ -9,10 +9,12 @@ mod pages;
 
 use std::borrow::Cow;
 
-use iced::widget::{Space, button, column, container, row, scrollable, stack};
+use iced::time::Instant;
+use iced::widget::{Space, button, column, container, row, scrollable};
 use iced::{Alignment, Border, Element, Length, Padding, Task};
 
 use super::Message as App;
+use super::anim;
 use super::icons::{Icon, icon};
 use super::library::{Library, PAGE_SIDE, PAGE_TOP};
 use super::palette;
@@ -34,6 +36,13 @@ const PAGE_MAX: f32 = 920.0;
 const NAV_WIDTH: f32 = 280.0;
 const NAV_WIDTH_NARROW: f32 = 220.0;
 const NAV_GAP: f32 = 32.0;
+/// Поле справа от разделов под полосу прокрутки: она стоит рядом с пунктами, а
+/// не поверх них. Берётся из промежутка до страницы.
+const NAV_RAIL: f32 = 12.0;
+/// Полоса прокрутки: толщина и отступ от края страницы.
+const RAIL_WIDTH: f32 = 4.0;
+const RAIL_MARGIN: f32 = 6.0;
+const RAIL_INSET: f32 = 12.0;
 /// Место справа от меню уже этого — навигация 220, ещё уже — лента
 /// «таблеток» сверху. Считается по месту, а не по окну: при крупном масштабе
 /// и раскрытом меню навигации иначе не хватало ширины.
@@ -43,6 +52,9 @@ const RIBBON_BELOW: f32 = 640.0;
 const NARROW_TITLE: f32 = 30.0;
 /// Высота пункта навигации и кнопки «Сбросить всё».
 const NAV_ITEM: f32 = 44.0;
+const NAV_RADIUS: f32 = 12.0;
+/// Промежуток между пунктами, как в меню разделов.
+const NAV_ITEM_GAP: f32 = 2.0;
 /// Поля страницы в режиме ленты.
 const RIBBON_SIDE: f32 = 20.0;
 
@@ -177,6 +189,8 @@ impl Category {
 pub struct State {
     pub category: Category,
     pub query: String,
+    /// Откуда и когда поехала подсветка раздела в навигации.
+    glide: Option<(Category, Instant)>,
     /// Поле имени своего пресета эквалайзера.
     pub eq_name: eq_page::NameField,
     /// Обновление программы («Обновления»).
@@ -192,6 +206,7 @@ impl Default for State {
         Self {
             category: Category::Appearance,
             query: String::new(),
+            glide: None,
             eq_name: eq_page::NameField::default(),
             update: super::updates::State::default(),
             tray: false,
@@ -218,6 +233,9 @@ impl State {
     pub fn update(&mut self, msg: Msg) -> Task<App> {
         match msg {
             Msg::Open(category) => {
+                if self.category != category {
+                    self.glide = Some((self.category, Instant::now()));
+                }
                 self.category = category;
                 self.query.clear();
                 scroll_to_top()
@@ -232,6 +250,19 @@ impl State {
             }
             Msg::ResetAll | Msg::Eq(_) => Task::none(),
         }
+    }
+
+    /// Доля пути подсветки навигации (с перелётом за 1). Не едет — 1.
+    fn glide_progress(&self, now: Instant) -> f32 {
+        self.glide.map_or(1.0, |(_, started)| {
+            anim::nav_spring(now.saturating_duration_since(started))
+        })
+    }
+
+    /// Подсветка навигации ещё едет.
+    pub fn gliding(&self, now: Instant) -> bool {
+        self.glide
+            .is_some_and(|(_, started)| now.saturating_duration_since(started) < anim::NAV_GLIDE)
     }
 
     /// Фокус на поле имени пресета (после «Сохранить как…»).
@@ -306,6 +337,8 @@ pub struct Ctx<'a> {
     pub eq: &'a EqState,
     pub eq_name: &'a eq_page::NameField,
     pub width: f32,
+    /// Время кадра: по нему едет подсветка навигации.
+    pub now: Instant,
     /// Физических пикселей в логическом (для аватара).
     pub pixel_scale: f32,
     /// Состояние обновления программы.
@@ -373,6 +406,7 @@ pub fn reset_prefs(
 /// Экран настроек. `width` — ширина места справа от меню в единицах
 /// раскладки.
 pub fn view<'a>(ctx: Ctx<'a>, state: &'a State, width: f32) -> Element<'a, App> {
+    let now = ctx.now;
     let body = page(&ctx, state);
     if width < RIBBON_BELOW {
         return ribbon_layout(body, state);
@@ -388,18 +422,22 @@ pub fn view<'a>(ctx: Ctx<'a>, state: &'a State, width: f32) -> Element<'a, App> 
                 .width(Length::Fill)
                 .max_width(PAGE_MAX)
                 .padding(Padding {
-                    top: PAGE_TOP,
+                    top: PAGE_TOP - RAIL_INSET,
                     right: PAGE_SIDE,
-                    bottom: PAGE_TOP,
+                    bottom: PAGE_TOP - RAIL_INSET,
                     left: 0.0,
                 }),
         )
         .id(PAGE_ID)
+        .direction(rail(RAIL_MARGIN))
+        .style(scroll::thin)
         .width(Length::Fill)
         .height(Length::Fill),
     );
-    row![navigation(state, nav_width), page]
-        .spacing(NAV_GAP)
+    // Отступы сверху и снизу уводят полосу прокрутки от скруглённых углов.
+    let page = container(page).padding([RAIL_INSET, 0.0]);
+    row![navigation(state, nav_width, now), page]
+        .spacing(NAV_GAP - NAV_RAIL)
         .height(Length::Fill)
         .into()
 }
@@ -432,15 +470,47 @@ fn ribbon_layout<'a>(body: Element<'a, App>, state: &'a State) -> Element<'a, Ap
                 }),
         )
         .id(PAGE_ID)
+        .direction(rail(RAIL_MARGIN))
+        .style(scroll::thin)
         .width(Length::Fill)
         .height(Length::Fill),
     );
     column![top, page].height(Length::Fill).into()
 }
 
+/// Тонкая полоса прокрутки в `margin` от правого края.
+fn rail(margin: f32) -> scrollable::Direction {
+    scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new()
+            .width(RAIL_WIDTH)
+            .scroller_width(RAIL_WIDTH)
+            .margin(margin),
+    )
+}
+
+/// Номер раздела в колонке навигации, где перед каждой группой стоит её
+/// название: под этим ребёнком рисуется подсветка.
+fn nav_index(target: Category) -> usize {
+    let mut index = 0;
+    let mut last = None;
+    for category in Category::ALL {
+        if last != Some(category.group()) {
+            last = Some(category.group());
+            index += 1;
+        }
+        if category == target {
+            break;
+        }
+        index += 1;
+    }
+    index
+}
+
 /// Левая колонка: название, поиск, разделы по группам и «Сбросить всё».
-fn navigation<'a>(state: &'a State, width: f32) -> Element<'a, App> {
-    let mut groups = column![].width(Length::Fill);
+/// `width` — без поля под полосу прокрутки ([`NAV_RAIL`]).
+fn navigation<'a>(state: &'a State, width: f32, now: Instant) -> Element<'a, App> {
+    let glide = state.glide_progress(now);
+    let mut groups = column![].spacing(NAV_ITEM_GAP).width(Length::Fill);
     let mut last = None;
     for category in Category::ALL {
         let group = category.group();
@@ -460,8 +530,29 @@ fn navigation<'a>(state: &'a State, width: f32) -> Element<'a, App> {
                 }),
             );
         }
-        groups = groups.push(nav_item(category, state.category == category));
+        // Цвета пунктов меняются вместе с переездом подсветки.
+        let active = if category == state.category {
+            glide.clamp(0.0, 1.0)
+        } else if state.glide.is_some_and(|(from, _)| from == category) {
+            1.0 - glide.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        groups = groups.push(nav_item(category, state.category == category, active));
     }
+    let groups = anim::nav_highlight(
+        groups,
+        nav_index(state.category),
+        state.glide.map(|(_, started)| started),
+        glide,
+        theme::surface_2(),
+        NAV_RADIUS,
+        0.0,
+    );
+    let groups = scrollable(container(groups).padding(Padding::default().right(NAV_RAIL)))
+        .direction(rail(0.0))
+        .style(scroll::thin)
+        .height(Length::Fill);
     let footer = column![
         Space::new().height(12),
         widgets::divider(),
@@ -474,14 +565,14 @@ fn navigation<'a>(state: &'a State, width: f32) -> Element<'a, App> {
     } else {
         title
     };
+    let inset = Padding::default().right(NAV_RAIL);
     column![
-        title,
-        Space::new().height(16),
-        search_field(state),
-        scroll::smooth(scrollable(groups).height(Length::Fill)),
-        footer,
+        container(column![title, Space::new().height(16), search_field(state)]).padding(inset),
+        Space::new().height(8),
+        scroll::smooth(groups),
+        container(footer).padding(inset),
     ]
-    .width(width)
+    .width(width + NAV_RAIL)
     .height(Length::Fill)
     .padding(Padding {
         top: PAGE_TOP,
@@ -506,16 +597,15 @@ fn search_field(state: &State) -> Element<'_, App> {
     )
 }
 
-/// Пункт навигации. Выбранный — с фоном, иконкой акцента и полоской слева.
-fn nav_item<'a>(category: Category, selected: bool) -> Element<'a, App> {
-    let (icon_color, style, color) = if selected {
-        (theme::accent(), Style::BodyStrong, theme::text_primary())
+/// Пункт навигации. Фон выбранного рисует общая подсветка, `active` —
+/// насколько пункт выбран (0…1).
+fn nav_item<'a>(category: Category, selected: bool, active: f32) -> Element<'a, App> {
+    let icon_color = theme::mix(theme::text_secondary(), theme::accent(), active);
+    let color = theme::mix(theme::text_secondary(), theme::text_primary(), active);
+    let style = if selected {
+        Style::BodyStrong
     } else {
-        (
-            theme::text_secondary(),
-            Style::Body,
-            theme::text_secondary(),
-        )
+        Style::Body
     };
     let content = row![
         icon(category.icon(), 18.0, icon_color),
@@ -527,25 +617,14 @@ fn nav_item<'a>(category: Category, selected: bool) -> Element<'a, App> {
         .width(Length::Fill)
         .height(NAV_ITEM)
         .padding([0, 14])
-        .style(move |_, status| button::Style {
-            background: match (selected, status) {
-                (true, _) => Some(theme::surface_2().into()),
-                (false, button::Status::Hovered | button::Status::Pressed) => {
-                    Some(theme::surface_1().into())
-                }
-                _ => None,
-            },
-            border: Border::default().rounded(12),
-            ..button::Style::default()
-        })
+        .style(|_, _| button::Style::default())
         .on_press(App::Settings(Msg::Open(category)));
-    if !selected {
-        return item.into();
-    }
-    let mark = container(widgets::block(3, 20, theme::accent(), 2.0))
-        .height(NAV_ITEM)
-        .center_y(NAV_ITEM);
-    stack![item, mark].width(Length::Fill).into()
+    let hovered = if selected {
+        theme::clear(theme::surface_2())
+    } else {
+        theme::surface_2()
+    };
+    anim::hover_fill(item, theme::clear(theme::surface_2()), hovered, NAV_RADIUS).into()
 }
 
 /// Лента разделов для узкого окна: «таблетки» с горизонтальной прокруткой.
@@ -749,6 +828,16 @@ mod tests {
     }
 
     #[test]
+    fn navigation_highlight_finds_its_row() {
+        // Перед каждой группой — её название: Основное, Плеер, Расширения…
+        assert_eq!(nav_index(Category::Appearance), 1);
+        assert_eq!(nav_index(Category::Sound), 3);
+        assert_eq!(nav_index(Category::Downloads), 6);
+        assert_eq!(nav_index(Category::Plugins), 8);
+        assert_eq!(nav_index(Category::About), 17);
+    }
+
+    #[test]
     fn nothing_found() {
         assert!(!matches("эквалайзер", &["Акцент", "цвет"]));
     }
@@ -773,6 +862,7 @@ mod tests {
             visualizer: false,
             auto_update: true,
             close_to_tray: false,
+            tray_icon: false,
             history_sync: false,
             quality: AudioQuality::Low,
             normalize: true,

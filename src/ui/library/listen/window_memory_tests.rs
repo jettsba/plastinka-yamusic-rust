@@ -252,8 +252,33 @@ fn library_mut(app: &mut App) -> &mut Library {
     }
 }
 
+// Уронит: в macOS крестик без значка закрывает программу, щелчок по доку
+// оставляет окно на паузе или выключенная настройка не даёт выйти.
+#[cfg(target_os = "macos")]
+#[test]
+fn close_without_tray_stays_in_the_dock() {
+    let mut app = playing_app();
+    let id = focus_main(&mut app);
+    let before = playback(&app);
+    assert!(app.tray.is_none() && app.prefs.close_to_tray);
+    let task = app.update(AppMessage::CloseRequested(id));
+    assert!(task.units() > 0);
+    assert!(app.hidden && app.paused() && !app.closing);
+    assert_eq!(app.window, Some(id));
+    assert_eq!(playback(&app), before);
+    // Система показала программу и вернула окну фокус.
+    let _ = app.update(AppMessage::Focus(id, true));
+    assert!(!app.hidden && !app.paused() && app.focused());
+    assert!(!library(&app).listen.minimized);
+
+    app.prefs.close_to_tray = false;
+    let _ = app.update(AppMessage::CloseRequested(id));
+    assert!(app.closing && !app.hidden);
+}
+
 // Уронит: крестик без значка в трее прячет окно вместо выхода (программа
 // осталась бы невидимой и недоступной).
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn close_without_tray_quits_instead_of_hiding() {
     for close_to_tray in [true, false] {
@@ -265,6 +290,16 @@ fn close_without_tray_quits_instead_of_hiding() {
         assert!(app.closing && !app.hidden);
         assert!(task.units() > 0);
     }
+}
+
+// Уронит: с `--tray` и выключенным значком окно остаётся спрятанным навсегда.
+#[test]
+fn hidden_start_without_icon_shows_the_window() {
+    let mut app = app();
+    app.hidden = true;
+    app.prefs.tray_icon = false;
+    let _ = app.update(AppMessage::TrayInit(0));
+    assert!(!app.hidden && app.tray.is_none());
 }
 
 // Уронит: закрытие мини-плеера системой закрывает всё приложение.

@@ -360,6 +360,7 @@ const NAV_STRETCH: f32 = 0.4;
 /// `target` (номер ребёнка в колонке `content`). Когда `started` меняется,
 /// подсветка переезжает от того места, где была на экране, к новому пункту за
 /// долю пути `progress` ([`nav_spring`]); посреди пути она вытягивается.
+/// `marker` — сдвиг полоски акцента от левого края подсветки.
 pub fn nav_highlight<'a, Message>(
     content: impl Into<Element<'a, Message>>,
     target: usize,
@@ -367,6 +368,7 @@ pub fn nav_highlight<'a, Message>(
     progress: f32,
     color: Color,
     radius: f32,
+    marker: f32,
 ) -> NavHighlight<'a, Message> {
     NavHighlight {
         content: content.into(),
@@ -375,6 +377,7 @@ pub fn nav_highlight<'a, Message>(
         progress,
         color,
         radius,
+        marker,
     }
 }
 
@@ -385,6 +388,7 @@ pub struct NavHighlight<'a, Message> {
     progress: f32,
     color: Color,
     radius: f32,
+    marker: f32,
 }
 
 #[derive(Default)]
@@ -520,7 +524,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for NavHighlight<'_, Messag
             renderer.fill_quad(
                 Quad {
                     bounds: Rectangle {
-                        x: drawn.x - 10.0,
+                        x: drawn.x + self.marker,
                         y: drawn.center_y() - 9.0,
                         width: 3.0,
                         height: 18.0,

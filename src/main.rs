@@ -112,7 +112,7 @@ struct Cli {
     #[arg(long = "after-update", hide = true)]
     after_update: bool,
 
-    /// Запустить свёрнутым в трей
+    /// Запустить свёрнутым в трей (в macOS окно открывается как обычно)
     #[arg(long = "tray")]
     tray: bool,
 

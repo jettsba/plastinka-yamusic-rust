@@ -65,6 +65,9 @@ pub struct Config {
     /// умолчанию да). Если трея в системе нет, крестик закрывает программу.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub close_to_tray: Option<bool>,
+    /// Значок в трее, в macOS — в строке меню (по умолчанию есть).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub tray_icon: Option<bool>,
     /// Общая история прослушиваний с других устройств через DataSync (по
     /// умолчанию да; `None` — включена).
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]

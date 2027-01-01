@@ -179,6 +179,12 @@ zbus-secret-service-keyring-store = { version = "1.0.1", features = ["crypto-rus
 zbus = "5.15"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Скрыть программу при закрытии окна (src/ui/dock.rs), Zlib OR Apache-2.0 OR MIT.
+# Та же версия, что уже тянут `tray-icon` и `rfd`.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSRunningApplication",
+] }
 # macOS: Metal (подробности у зависимости для Windows выше).
 wgpu = { version = "27.0", default-features = false, features = ["metal"] }
 # Токен в Связке ключей (Keychain).
