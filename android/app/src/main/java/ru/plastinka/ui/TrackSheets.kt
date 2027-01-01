@@ -8,16 +8,15 @@ import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -29,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -86,13 +86,8 @@ internal fun ShareSheet(track: Track, onDismiss: () -> Unit) {
     val url = TrackShare.url(track)
     val message = TrackShare.sendText(track)
     PlBottomSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
-            PlText(
-                "Поделиться",
-                PlType.headline,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-                maxLines = 1,
-            )
+        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            SheetTitle("Поделиться")
             if (url != null) {
                 MenuRow(R.drawable.ic_external_link, "Скопировать ссылку") {
                     copyToClipboard(context, "Ссылка на трек", url)
@@ -113,21 +108,36 @@ internal fun ShareSheet(track: Track, onDismiss: () -> Unit) {
     }
 }
 
-/** Строка меню и малых листов: значок и подпись, 52 dp. */
+/** Заголовок малого листа. */
+@Composable
+internal fun SheetTitle(title: String) {
+    PlText(title, PlType.title, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), maxLines = 1)
+}
+
+/**
+ * Поверхность строки листа: 6 dp от краёв карточки и 10 dp внутри, вместе те же 16, что у
+ * заголовка. Нажатие — [onClick], подсветка обрезается скруглением.
+ */
+internal fun Modifier.sheetRow(enabled: Boolean = true, onClick: () -> Unit): Modifier =
+    padding(horizontal = 6.dp)
+        .clip(RoundedCornerShape(Radius.control))
+        .clickable(enabled = enabled, onClick = onClick)
+        .padding(horizontal = 10.dp)
+
+/** Строка меню и малых листов: значок и подпись, 48 dp. */
 @Composable
 internal fun MenuRow(icon: Int, title: String, chevron: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .heightIn(min = 48.dp)
+            .sheetRow(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlIcon(icon, 22.dp, Pl.text)
-        Spacer(Modifier.width(16.dp))
+        PlIcon(icon, 20.dp, Pl.text2)
+        Spacer(Modifier.width(12.dp))
         PlText(title, PlType.body, modifier = Modifier.weight(1f), maxLines = 1)
-        if (chevron) PlIcon(R.drawable.ic_chevron_right, 20.dp, Pl.text3)
+        if (chevron) PlIcon(R.drawable.ic_chevron_right, 18.dp, Pl.text3)
     }
 }
 
@@ -183,12 +193,12 @@ internal fun TrackLyricsSheet(track: Track, onDismiss: () -> Unit) {
     }
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
     PlBottomSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).navigationBarsPadding().padding(bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).padding(bottom = 6.dp)) {
             Column(
-                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                PlText(track.displayTitle, PlType.headline, maxLines = 1)
+                PlText(track.displayTitle, PlType.title, maxLines = 1)
                 PlText(track.artistNames, PlType.secondary, Pl.text2, maxLines = 1)
             }
             when (val ui = state) {
@@ -196,24 +206,19 @@ internal fun TrackLyricsSheet(track: Track, onDismiss: () -> Unit) {
                 is TrackLyricsState.Failed -> ErrorState(ui.message) { attempt++ }
                 is TrackLyricsState.Loaded -> when (val result = ui.result) {
                     is LyricsResult.Found -> Column(
-                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         PlText(lyricsPlainText(result.lyrics), PlType.lyrics, Pl.text)
-                        PlText("Текст: ${result.lyrics.source.title}", PlType.caption, Pl.text3)
+                        PlText("Текст · ${result.lyrics.source.title}", PlType.caption, Pl.text3)
                     }
-                    LyricsResult.Instrumental -> LyricsNote("Без слов")
-                    LyricsResult.Missing -> LyricsNote("Текста нет")
+                    LyricsResult.Instrumental ->
+                        EmptyState(R.drawable.ic_lyrics, "Инструментал", "В этом треке нет слов")
+                    LyricsResult.Missing ->
+                        EmptyState(R.drawable.ic_lyrics, "Текста нет", "Для этого трека текст не нашёлся")
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun LyricsNote(text: String) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 40.dp), contentAlignment = Alignment.Center) {
-        PlText(text, PlType.headline, Pl.text2)
     }
 }
 
@@ -261,15 +266,15 @@ internal fun AboutSheet(track: Track, onDismiss: () -> Unit) {
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PlText("О треке", PlType.headline, maxLines = 1)
+            PlText("О треке", PlType.title, maxLines = 1)
             for ((label, value) in aboutRows(track, details)) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    PlText(label, PlType.caption, Pl.text3)
-                    PlText(value, PlType.body)
+                // Подпись слева узкой колонкой, значение может занять несколько строк.
+                Row {
+                    PlText(label, PlType.secondary, Pl.text2, Modifier.width(112.dp).alignByBaseline())
+                    PlText(value, PlType.body, modifier = Modifier.weight(1f).alignByBaseline())
                 }
             }
         }

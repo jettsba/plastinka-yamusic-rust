@@ -206,7 +206,7 @@ fun PipScreen(track: Track, player: PlayerController?) {
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
                 .height(3.dp)
-                .background(Color.White.copy(alpha = 0.12f)),
+                .background(Color.White.copy(alpha = 0.22f)),
         ) {
             Box(Modifier.fillMaxWidth(progress.fraction).fillMaxHeight().background(Pl.accent))
         }

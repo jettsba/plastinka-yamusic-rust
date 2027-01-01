@@ -6,8 +6,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
@@ -72,26 +71,20 @@ fun rememberTrackLinks(track: Track): TrackLinks {
     )
 }
 
-/** Лист «Исполнители»: строки как в меню трека (56 dp, `body`); общий для ссылки в строке и меню «…». */
+/** Лист «Исполнители»: строки как в меню трека (48 dp, `body`); общий для ссылки в строке и меню «…». */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ArtistsSheet(artists: List<ArtistRef>, onDismiss: () -> Unit, onOpen: (CollectionRoute) -> Unit) {
     PlBottomSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp)) {
-            PlText(
-                "Исполнители",
-                PlType.headline,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
-                maxLines = 1,
-            )
+        Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            SheetTitle("Исполнители")
             for (artist in artists) {
                 val route = artistRouteOf(artist) ?: continue
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .clickable { onOpen(route) }
-                        .padding(horizontal = 20.dp),
+                        .heightIn(min = 48.dp)
+                        .sheetRow { onOpen(route) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlText(artist.name, PlType.body, maxLines = 1)

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -165,7 +164,7 @@ fun TrackMoreButton(
     Box(
         modifier
             .size(40.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(Radius.control))
             .clickable { open = true },
         contentAlignment = Alignment.Center,
     ) {
@@ -210,6 +209,17 @@ fun TrackMoreButton(
     if (about) AboutSheet(track, onDismiss = { about = false })
 }
 
+/** Группа строки меню: обычные действия, замены звука FckCensor, «Сообщить о проблеме». */
+private fun menuGroup(action: MenuAction): Int = when (action) {
+    MenuAction.ReplaceWith, MenuAction.PickFile, MenuAction.ClearReplacement -> 1
+    MenuAction.Report -> 2
+    else -> 0
+}
+
+/** Начинает ли [action] новую группу после [previous]: перед ней зазор, как разделитель на десктопе. */
+internal fun startsMenuGroup(previous: MenuAction?, action: MenuAction): Boolean =
+    previous != null && menuGroup(previous) != menuGroup(action)
+
 /** Плитки, которые сами закрывают лист: «Нравится» остаётся открытым — можно переключать. */
 private fun MenuTile.closesSheet(): Boolean = this != MenuTile.Like
 
@@ -233,18 +243,17 @@ private fun TrackMenuSheet(
                 .fillMaxWidth()
                 .heightIn(max = maxHeight)
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 6.dp),
         ) {
             // Шапка: обложка, название, исполнители.
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.artUrl("100x100"), track.id, 48.dp, 8.dp)
+                Cover(track.artUrl("100x100"), track.id, 48.dp, Radius.cover)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    PlText(track.displayTitle, PlType.headline, maxLines = 1)
+                    PlText(track.displayTitle, PlType.bodyStrong, maxLines = 1)
                     PlText(track.artistNames, PlType.secondary, Pl.text2, maxLines = 1)
                 }
             }
@@ -258,7 +267,7 @@ private fun TrackMenuSheet(
                         MenuTile.Like -> Triple(
                             if (isLiked) R.drawable.ic_heart_filled else R.drawable.ic_heart,
                             "Нравится",
-                            if (isLiked) Pl.accent else Pl.text,
+                            if (isLiked) Pl.accentText else Pl.text,
                         )
                         MenuTile.Dislike -> Triple(R.drawable.ic_dislike, "Не нравится", Pl.text)
                         MenuTile.Share -> Triple(R.drawable.ic_share, "Поделиться", Pl.text)
@@ -267,9 +276,9 @@ private fun TrackMenuSheet(
                     Column(
                         Modifier
                             .weight(1f)
-                            .height(72.dp)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(Pl.surface2, RoundedCornerShape(20.dp))
+                            .height(68.dp)
+                            .clip(RoundedCornerShape(Radius.card))
+                            .background(Pl.tint(0.07f))
                             .clickable {
                                 onTile(tile)
                                 if (tile.closesSheet()) onDismiss()
@@ -278,14 +287,17 @@ private fun TrackMenuSheet(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        PlIcon(icon, 24.dp, color)
+                        PlIcon(icon, 22.dp, color)
                         Spacer(Modifier.height(6.dp))
                         PlText(label, PlType.caption, Pl.text, maxLines = 1)
                     }
                 }
             }
             Spacer(Modifier.height(8.dp))
+            var previous: MenuAction? = null
             for (entry in entries) {
+                if (startsMenuGroup(previous, entry.action)) Spacer(Modifier.height(6.dp))
+                previous = entry.action
                 MenuRow(
                     icon = iconOf(entry.action),
                     title = entry.title,

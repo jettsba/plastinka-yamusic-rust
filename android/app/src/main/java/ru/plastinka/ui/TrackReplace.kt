@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,7 +58,7 @@ private fun toast(context: android.content.Context, outcome: ReplaceOutcome) {
 
 /** Метка «Замена» в строке трека: у трека ручная замена FckCensor. Вид как у [AiTag]. */
 @Composable
-fun ReplacedTag(modifier: Modifier = Modifier, color: Color = Pl.accent) {
+fun ReplacedTag(modifier: Modifier = Modifier, color: Color = Pl.accentText) {
     val shape = RoundedCornerShape(4.dp)
     Box(
         modifier
@@ -112,8 +111,10 @@ fun ReplaceSheet(track: Track, onDismiss: () -> Unit) {
     val app = context.applicationContext as? PlastinkaApp
     var query by remember { mutableStateOf("${track.artistNames} ${track.displayTitle}".trim()) }
     var found by remember { mutableStateOf<ReplaceFound>(ReplaceFound.Idle) }
+    // «Повторить» после ошибки поиска: тот же запрос ещё раз.
+    var attempt by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(query) {
+    LaunchedEffect(query, attempt) {
         val text = query.trim()
         if (text.isEmpty()) {
             found = ReplaceFound.Idle
@@ -143,9 +144,9 @@ fun ReplaceSheet(track: Track, onDismiss: () -> Unit) {
     }
 
     PlBottomSheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(bottom = 6.dp)) {
             Column(
-                Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 PlText("Заменить звук", PlType.title)
@@ -160,11 +161,12 @@ fun ReplaceSheet(track: Track, onDismiss: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 420.dp)) {
                 when (val state = found) {
-                    ReplaceFound.Idle -> ReplaceNote("Найдите трек на Яндексе или вставьте ссылку на него.")
-                    ReplaceFound.Loading -> ReplaceNote("Ищем…")
-                    is ReplaceFound.Failed -> ReplaceNote(state.text)
+                    ReplaceFound.Idle ->
+                        EmptyState(null, null, "Найдите трек на Яндексе или вставьте ссылку на него.")
+                    ReplaceFound.Loading -> LoadingBox()
+                    is ReplaceFound.Failed -> ErrorState(state.text) { attempt++ }
                     is ReplaceFound.Ready -> if (state.tracks.isEmpty()) {
-                        ReplaceNote("Ничего не нашлось.")
+                        EmptyState(null, null, "Ничего не нашлось.")
                     } else {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             for (item in state.tracks) {
@@ -186,13 +188,6 @@ fun ReplaceSheet(track: Track, onDismiss: () -> Unit) {
     }
 }
 
-@Composable
-private fun ReplaceNote(text: String) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp), contentAlignment = Alignment.TopCenter) {
-        PlText(text, PlType.secondary, Pl.text3)
-    }
-}
-
 /** Строка результата. Сам трек и недоступные не выбрать. */
 @Composable
 private fun ReplaceRow(item: Track, original: String, onPick: () -> Unit) {
@@ -201,18 +196,17 @@ private fun ReplaceRow(item: Track, original: String, onPick: () -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .then(if (usable) Modifier.clickable(onClick = onPick) else Modifier)
-            .padding(horizontal = 20.dp),
+            .sheetRow(enabled = usable, onClick = onPick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(item.coverUrl("100x100"), item.id, 44.dp, 8.dp, if (usable) Modifier else Modifier.alpha(0.4f))
+        Cover(item.coverUrl("100x100"), item.id, 44.dp, Radius.cover, if (usable) Modifier else Modifier.alpha(0.4f))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (item.explicit) ExplicitBadge()
                 PlText(
                     item.displayTitle,
-                    PlType.body,
+                    PlType.bodyMedium,
                     if (usable) Pl.text else Pl.textDisabled,
                     maxLines = 1,
                     modifier = Modifier.weight(1f, fill = false),
