@@ -1,5 +1,14 @@
 package ru.plastinka.ui
 
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ColumnScope
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -20,8 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,44 +112,41 @@ private fun SettingsMain(
     val searching = isSearching(query)
     // «Назад» при непустом запросе сначала сбрасывает его.
     BackHandler(enabled = query.isNotEmpty() && LocalTabActive.current) { query = "" }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 16.dp)) {
-        PlText("Настройки", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp)) {
+        PlText("Настройки", PlType.display, modifier = Modifier.padding(horizontal = PAGE_INSET))
         Spacer(Modifier.height(14.dp))
-        SearchField(query, { query = it }, placeholder = "Найти настройку")
+        SettingsSearchField(query) { query = it }
         Spacer(Modifier.height(12.dp))
         if (searching) {
             SettingsSearchResults(query, onOpen)
             return@Column
         }
-        GroupCard {
-            Row(
-                Modifier.fillMaxWidth().padding(14.dp, 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Avatar(48.dp)
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    PlText(library.account?.displayName ?: "", PlType.headline, maxLines = 1)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).background(Pl.growth, CircleShape))
-                        Spacer(Modifier.width(6.dp))
-                        PlText(plusLine(library.account?.plus ?: PlusDetails()), PlType.caption, Pl.text2, maxLines = 2)
+        SettingCards {
+            SettingCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(44.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        PlText(library.account?.displayName ?: "", PlType.bodyStrong, maxLines = 1)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).background(Pl.growth, CircleShape))
+                            Spacer(Modifier.width(6.dp))
+                            PlText(plusLine(library.account?.plus ?: PlusDetails()), PlType.secondary, Pl.text2, maxLines = 2)
+                        }
                     }
+                    Spacer(Modifier.width(12.dp))
+                    PlButton("Выйти", kind = ButtonKind.Danger, height = 36.dp, onClick = { confirmLogout = true })
                 }
-                Spacer(Modifier.width(14.dp))
-                PlButton("Выйти", kind = ButtonKind.Danger, height = 36.dp, onClick = { confirmLogout = true })
             }
         }
-        Spacer(Modifier.height(12.dp))
-        GroupCard {
+        RowGroup("Основное") {
             SettingsRow(R.drawable.ic_palette, "Оформление", "Акцент и визуализатор") {
                 onOpen(SettingsPage.Appearance)
             }
+        }
+        RowGroup("Плеер") {
             SettingsRow(R.drawable.ic_volume, "Звук", "Качество потока и громкость") {
                 onOpen(SettingsPage.Sound)
-            }
-            SettingsRow(R.drawable.ic_download, "Скачивание", rememberDownloadFolderLabel() ?: "Папка не выбрана") {
-                onOpen(SettingsPage.Downloads)
             }
             SettingsRow(R.drawable.ic_equalizer, "Эквалайзер", "Десять полос, пресеты и предусилитель") {
                 onOpen(SettingsPage.Equalizer)
@@ -152,23 +156,31 @@ private fun SettingsMain(
                 "Текст песни",
                 lyricsSummary(Prefs.lyricsLrclib, Prefs.lyricsGenius),
             ) { onOpen(SettingsPage.Lyrics) }
-        }
-        Spacer(Modifier.height(12.dp))
-        GroupCard {
-            ToggleRow(
-                title = "История с других устройств",
-                subtitle = "Прослушивания с других ваших устройств в «Истории». " +
-                    "Хранятся в базе приложения в аккаунте Яндекса.",
-                checked = Prefs.historySync,
-                onChange = Prefs::changeHistorySync,
-                icon = R.drawable.ic_history,
-            )
-            SettingsRow(R.drawable.ic_devices, "Слушать вместе", if (Prefs.syncEnabled) "Включено" else "Одна музыка на двух устройствах") {
-                onOpen(SettingsPage.SyncTogether)
+            SettingsRow(R.drawable.ic_download, "Скачивание", rememberDownloadFolderLabel() ?: "Папка не выбрана") {
+                onOpen(SettingsPage.Downloads)
             }
+        }
+        RowGroup("Расширения") {
             SettingsRow(R.drawable.ic_plug, "Плагины", "FckCensor, Slopless, YandexMusicTime и другие") {
                 onOpen(SettingsPage.Plugins)
             }
+        }
+        RowGroup("Сеть") {
+            SettingsRow(R.drawable.ic_devices, "Слушать вместе", if (Prefs.syncEnabled) "Включено" else "Одна музыка на двух устройствах") {
+                onOpen(SettingsPage.SyncTogether)
+            }
+            SettingCards {
+                ToggleCard(
+                    title = "История с других устройств",
+                    hint = "Прослушивания с других ваших устройств в «Истории». " +
+                        "Хранятся в базе приложения в аккаунте Яндекса.",
+                    checked = Prefs.historySync,
+                    onChange = Prefs::changeHistorySync,
+                    icon = R.drawable.ic_history,
+                )
+            }
+        }
+        RowGroup("Система") {
             SettingsRow(R.drawable.ic_sparkles, "Что нового", "Что изменилось в каждой версии") {
                 onOpen(SettingsPage.WhatsNew)
             }
@@ -183,7 +195,7 @@ private fun SettingsMain(
         Spacer(Modifier.height(16.dp))
         PlButton(
             "Сбросить всё",
-            Modifier.padding(horizontal = 16.dp),
+            Modifier.padding(horizontal = PAGE_INSET),
             kind = ButtonKind.Danger,
             fillWidth = true,
             onClick = { confirmReset = true },
@@ -200,96 +212,102 @@ private fun SettingsMain(
     }
 
     if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            containerColor = Pl.surface2,
-            title = { PlText("Сбросить все настройки?", PlType.headline) },
-            text = {
-                PlText(
-                    "Оформление, звук, эквалайзер, текст песни и плагины вернутся к значениям по умолчанию. " +
-                        "Аккаунт, свои пресеты эквалайзера и настройки «Моей волны» останутся.",
-                    PlType.secondary,
-                    Pl.text2,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    resetAllSettings()
-                }) { PlText("Сбросить", PlType.secondaryStrong, Pl.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmReset = false }) {
-                    PlText("Отмена", PlType.secondaryStrong, Pl.text2)
-                }
+        PlDialog(
+            title = "Сбросить все настройки?",
+            onDismiss = { confirmReset = false },
+            text = "Оформление, звук, эквалайзер, текст песни и плагины вернутся к значениям по умолчанию. " +
+                "Аккаунт, свои пресеты эквалайзера и настройки «Моей волны» останутся.",
+            confirm = "Сбросить",
+            confirmKind = ButtonKind.Danger,
+            onConfirm = {
+                confirmReset = false
+                resetAllSettings()
             },
         )
     }
 
     if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            containerColor = Pl.surface2,
-            title = { PlText("Выйти из аккаунта?", PlType.headline) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmLogout = false
-                    onLogout()
-                }) { PlText("Выйти", PlType.secondaryStrong, Pl.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) {
-                    PlText("Отмена", PlType.secondaryStrong, Pl.text2)
-                }
+        PlDialog(
+            title = "Выйти из аккаунта?",
+            onDismiss = { confirmLogout = false },
+            confirm = "Выйти",
+            confirmKind = ButtonKind.Danger,
+            onConfirm = {
+                confirmLogout = false
+                onLogout()
             },
         )
     }
 }
 
-/** Результаты поиска: найденные настройки по разделам, название раздела открывает его. */
+/** Поле поиска по настройкам: то же поле ввода с крестиком очистки. */
+@Composable
+private fun SettingsSearchField(query: String, onChange: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    PlField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = "Найти настройку",
+        modifier = Modifier.padding(horizontal = PAGE_INSET),
+        icon = R.drawable.ic_search,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        trailing = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(Radius.control))
+                        .clickable { onChange("") }
+                        .semantics { contentDescription = "Очистить" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlIcon(R.drawable.ic_close, 16.dp, Pl.text2)
+                }
+            }
+        },
+    )
+}
+
+/** Группа строк-переходов прямо на острове: подпись и строки. */
+@Composable
+private fun RowGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        PlText(
+            title,
+            PlType.caption,
+            Pl.text2,
+            Modifier.padding(start = PAGE_INSET, end = PAGE_INSET, top = 16.dp, bottom = 4.dp),
+        )
+        content()
+    }
+}
+
+/** Результаты поиска: найденные настройки по разделам; нажатие открывает раздел. */
 @Composable
 private fun SettingsSearchResults(query: String, onOpen: (SettingsPage) -> Unit) {
     val found = remember(query) { searchSettings(query) }
     if (found.isEmpty()) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PlText("Ничего не нашлось", PlType.bodyStrong, textAlign = TextAlign.Center)
-            PlText(
-                "Проверьте запрос или попробуйте другое слово",
-                PlType.secondary,
-                Pl.text2,
-                textAlign = TextAlign.Center,
-            )
-        }
+        EmptyState(icon = null, title = "Ничего не нашлось", text = "Проверьте запрос или попробуйте другое слово")
         return
     }
     for ((page, entries) in found.groupBy { it.page }) {
         PlText(
             page.title,
-            PlType.headline,
-            modifier = Modifier
+            PlType.caption,
+            Pl.text2,
+            Modifier
                 .fillMaxWidth()
                 .clickable { onOpen(page) }
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = PAGE_INSET, vertical = 12.dp),
         )
-        GroupCard {
+        SettingCards {
             for (entry in entries) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpen(page) }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    PlText(entry.title, PlType.bodyStrong)
-                    PlText(entry.hint, PlType.caption, Pl.text3)
-                }
+                SettingCard(onClick = { onOpen(page) }) { SettingHead(entry.title, entry.hint) }
             }
         }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -322,76 +340,70 @@ private fun AboutScreen(onBack: () -> Unit) {
     LaunchedEffect(Unit) { summary = withContext(Dispatchers.IO) { Diagnostics.summary() } }
     val debuggable = remember(context) { Diagnostics.isDebuggable(context) }
     SettingsPageScaffold("О программе", onBack) {
-        Column(
-            Modifier.padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            PlText("Plastinka", PlType.title)
-            // Проверочный хук только для отладочной сборки: долгое нажатие роняет приложение.
-            PlText(
-                "Версия ${appVersion()}",
-                PlType.secondary,
-                Pl.text2,
-                if (debuggable) {
-                    Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = { throw IllegalStateException("Проверка отчёта о сбое") },
-                    )
-                } else {
-                    Modifier
-                },
-            )
-            Spacer(Modifier.height(8.dp))
-            PlText(UNOFFICIAL, PlType.body, Pl.text2)
-        }
-        Spacer(Modifier.height(22.dp))
-        SectionTitle("Отчёт о сбое")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            val data = summary
-            val lines = listOfNotNull(
-                data?.lastCrash?.let { "Последний сбой: $it" },
-                data?.lastExit?.let { "Прошлый выход: $it" },
-            )
-            if (data != null) {
-                for (line in lines.ifEmpty { listOf("Сбоев не было") }) {
+        SettingCards {
+            SettingCard {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PlText("Plastinka", PlType.title)
+                    // Проверочный хук только для отладочной сборки: долгое нажатие роняет приложение.
                     PlText(
-                        line,
+                        "Версия ${appVersion()}",
                         PlType.secondary,
                         Pl.text2,
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        if (debuggable) {
+                            Modifier.combinedClickable(
+                                onClick = {},
+                                onLongClick = { throw IllegalStateException("Проверка отчёта о сбое") },
+                            )
+                        } else {
+                            Modifier
+                        },
                     )
+                    Spacer(Modifier.height(4.dp))
+                    PlText(UNOFFICIAL, PlType.body, Pl.text2)
                 }
             }
-            PlButton(
-                "Скопировать",
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                kind = ButtonKind.Secondary,
-                fillWidth = true,
-                onClick = {
-                    scope.launch {
-                        // Файлы читаем в фоне, в буфер кладём уже на главном потоке.
-                        val text = withContext(Dispatchers.IO) { Diagnostics.report() }
-                        copyReport(context, text)
-                    }
-                },
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-        SectionTitle("Лицензии")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            for (line in listOf(
-                "Inter — шрифт (SIL OFL 1.1)",
-                "Lucide — иконки (ISC)",
-                "Jetpack Compose, Media3, OkHttp, Coil, kotlinx.serialization (Apache-2.0)",
-            )) {
-                PlText(
-                    line,
-                    PlType.secondary,
-                    Pl.text2,
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            SettingCard {
+                SettingHead("Отчёт о сбое")
+                Spacer(Modifier.height(8.dp))
+                val data = summary
+                val lines = listOfNotNull(
+                    data?.lastCrash?.let { "Последний сбой: $it" },
+                    data?.lastExit?.let { "Прошлый выход: $it" },
                 )
+                if (data != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (line in lines.ifEmpty { listOf("Сбоев не было") }) {
+                            PlText(line, PlType.secondary, Pl.text2)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                PlButton(
+                    "Скопировать",
+                    kind = ButtonKind.OnCard,
+                    height = 44.dp,
+                    fillWidth = true,
+                    onClick = {
+                        scope.launch {
+                            // Файлы читаем в фоне, в буфер кладём уже на главном потоке.
+                            val text = withContext(Dispatchers.IO) { Diagnostics.report() }
+                            copyReport(context, text)
+                        }
+                    },
+                )
+            }
+            SettingCard {
+                SettingHead("Лицензии")
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (line in listOf(
+                        "Inter — шрифт (SIL OFL 1.1)",
+                        "Lucide — иконки (ISC)",
+                        "Jetpack Compose, Media3, OkHttp, Coil, kotlinx.serialization (Apache-2.0)",
+                    )) {
+                        PlText(line, PlType.secondary, Pl.text2)
+                    }
+                }
             }
         }
     }

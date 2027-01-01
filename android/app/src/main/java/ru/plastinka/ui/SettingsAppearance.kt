@@ -1,5 +1,7 @@
 package ru.plastinka.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,119 +48,77 @@ fun AppearanceScreen(onBack: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
     val tone = rememberWindowTone()
     SettingsPageScaffold("Оформление", onBack) {
-        SectionTitle("Тема")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            // Режим тона: три равные «таблетки»; выбранная залита цветом текста (как чипы).
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                for (mode in ThemeMode.entries) {
-                    Chip(
-                        label = mode.title,
-                        selected = ThemeState.mode == mode,
-                        onClick = { ThemeState.selectMode(mode) },
-                        modifier = Modifier.weight(1f),
-                        compact = true,
-                    )
-                }
-            }
-            PlText(
-                themeSummary(ThemeState.family, ThemeState.mode, tone),
-                PlType.caption,
-                Pl.text3,
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-            )
-            // Сетка 12 семейств по три в ряд; миниатюры в текущем тоне.
-            Column(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                for (line in Family.entries.chunked(THEME_COLUMNS)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (family in line) {
-                            ThemeCard(family, tone, Modifier.weight(1f))
+        SettingCards {
+            SettingCard {
+                SettingHead("Тема", themeSummary(ThemeState.family, ThemeState.mode, tone))
+                Spacer(Modifier.height(12.dp))
+                Segmented(
+                    items = ThemeMode.entries.map { modeLabel(it) },
+                    selected = ThemeState.mode.ordinal,
+                    onSelect = { index -> ThemeMode.entries.getOrNull(index)?.let(ThemeState::selectMode) },
+                    plate = true,
+                    fill = true,
+                )
+                Spacer(Modifier.height(12.dp))
+                // Сетка 12 семейств по три в ряд; миниатюры в текущем тоне.
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (line in Family.entries.chunked(THEME_COLUMNS)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (family in line) {
+                                ThemeCard(family, tone, Modifier.weight(1f))
+                            }
+                            // Неполный последний ряд не растягивает карточки.
+                            repeat(THEME_COLUMNS - line.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        // Неполный последний ряд не растягивает карточки.
-                        repeat(THEME_COLUMNS - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(22.dp))
-        SectionTitle("Акцент")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            // 8 готовых и «свой»: девять кружков по 48 dp переходят на вторую строку.
-            FlowRow(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                for (accent in Accent.entries) {
-                    Swatch(
-                        fill = accent.color,
-                        selected = AccentState.custom == null && AccentState.preset == accent,
-                        onClick = { AccentState.selectPreset(accent) },
-                    )
+            SettingCard {
+                SettingHead("Акцент", "${AccentState.title} — кнопки, выбранный трек, ползунки")
+                Spacer(Modifier.height(12.dp))
+                // 8 готовых и «свой»: девять кружков переходят на вторую строку.
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (accent in Accent.entries) {
+                        Swatch(
+                            fill = accent.color,
+                            description = accent.title,
+                            selected = AccentState.custom == null && AccentState.preset == accent,
+                            onClick = { AccentState.selectPreset(accent) },
+                        )
+                    }
+                    CustomSwatch(onClick = { picking = true })
                 }
-                CustomSwatch(onClick = { picking = true })
             }
-            PlText(
-                "${AccentState.title} — кнопки, выбранный трек, ползунки",
-                PlType.caption,
-                Pl.text3,
-                Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-        SectionTitle("Плеер")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            ToggleRow(
+            ToggleCard(
                 title = "Визуализатор",
-                subtitle = "Спектр звука в плеере",
+                hint = "Спектр звука в плеере",
                 checked = Prefs.visualizer,
                 onChange = Prefs::changeVisualizer,
+                details = if (Prefs.visualizer) {
+                    { SpectrumPreview() }
+                } else {
+                    null
+                },
             )
-            if (Prefs.visualizer) {
-                Box(
-                    Modifier
-                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 12.dp)
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Pl.bg),
-                ) {
-                    SpectrumBars(
-                        color = Pl.accent.copy(alpha = 0.7f),
-                        modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                        barWidth = 4.dp,
-                        gap = 3.dp,
-                        idleDemo = true,
-                    )
-                }
-            }
-            ToggleRow(
+            ToggleCard(
                 title = "Размытая обложка в плеере",
-                subtitle = "Фон полноэкранного плеера",
+                hint = "Фон полноэкранного плеера",
                 checked = Prefs.blurCover,
                 onChange = Prefs::changeBlurCover,
             )
             if (Pip.isSupported(LocalContext.current)) {
-                ToggleRow(
+                ToggleCard(
                     title = "Мини-плеер при сворачивании",
-                    subtitle = "Во время игры приложение уходит в «картинку в картинке»",
+                    hint = "Во время игры приложение уходит в «картинку в картинке»",
                     checked = Prefs.pipAutoEnter,
                     onChange = Prefs::changePipAutoEnter,
                 )
             }
+            PreviewCard()
         }
-        Spacer(Modifier.height(22.dp))
-        SectionTitle("Предпросмотр")
-        Spacer(Modifier.height(10.dp))
-        GroupCard { PreviewCard() }
     }
 
     if (picking) {
@@ -174,8 +133,30 @@ fun AppearanceScreen(onBack: () -> Unit) {
     }
 }
 
+/** Образец спектра с текущим акцентом под переключателем визуализатора. */
+@Composable
+private fun SpectrumPreview() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .island(Pl.surface1, Radius.control),
+    ) {
+        SpectrumBars(
+            color = Pl.accent.copy(alpha = 0.7f),
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            barWidth = 4.dp,
+            gap = 3.dp,
+            idleDemo = true,
+        )
+    }
+}
+
 /** Карточек темы в ряду. */
 private const val THEME_COLUMNS = 3
+
+/** Подпись сегмента режима: «Как в системе» в треть узкой карточки не помещается. */
+private fun modeLabel(mode: ThemeMode): String = if (mode == ThemeMode.System) "Система" else mode.title
 
 /** Подпись выбранной темы: «Полночь, светлая»; в режиме системы с пометкой «(по системе)». */
 private fun themeSummary(family: Family, mode: ThemeMode, tone: Tone): String {
@@ -185,20 +166,26 @@ private fun themeSummary(family: Family, mode: ThemeMode, tone: Tone): String {
 }
 
 /**
- * Карточка темы: миниатюра в текущем тоне и название под ней. Выбранная — рамка
- * акцентом 2 dp, остальные — контур 1 dp.
+ * Карточка темы: миниатюра в текущем тоне и название под ней. Выбранная — кольцо акцентом
+ * 2 dp с зазором 2 dp.
  */
 @Composable
 private fun ThemeCard(family: Family, tone: Tone, modifier: Modifier = Modifier) {
     val selected = ThemeState.family == family
     Column(
         modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(Radius.card))
             .selectable(selected = selected, role = Role.RadioButton, onClick = { ThemeState.selectFamily(family) }),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ThemePreview(family.colors(tone), selected)
-        Spacer(Modifier.height(6.dp))
+        // Место под кольцо есть всегда: при выборе ничего не сдвигается.
+        val ring = if (selected) {
+            Modifier.border(2.dp, Pl.accent, RoundedCornerShape(Radius.card))
+        } else {
+            Modifier
+        }
+        Box(ring.padding(4.dp)) { ThemePreview(family.colors(tone)) }
+        Spacer(Modifier.height(2.dp))
         PlText(
             family.title,
             if (selected) PlType.captionStrong else PlType.caption,
@@ -212,83 +199,71 @@ private fun ThemeCard(family: Family, tone: Tone, modifier: Modifier = Modifier)
 private fun paletteColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
 /**
- * Миниатюра окна в палитре [colors]: фон, полоски текста, мини-плеер на surface2 с акцентным
- * прогрессом, нижнее меню на surface1 и рамка контуром (выбранная — акцентом 2 dp).
- * Цвета берутся из палитры, а не из текущей темы окна.
+ * Миниатюра окна в палитре [colors]: база, остров страницы с полосками текста, остров плеера с
+ * дорожкой акцентом и точки меню на базе. Цвета берутся из палитры, а не из текущей темы окна.
  */
 @Composable
-private fun ThemePreview(colors: PlColors, selected: Boolean) {
-    val shape = RoundedCornerShape(12.dp)
+private fun ThemePreview(colors: PlColors) {
     val accent = paletteColor(AccentShades.of(AccentState.rgb, colors).mark)
     val strong = paletteColor(colors.textPrimary)
     val soft = paletteColor(colors.textTertiary)
-    Box(
+    val island = paletteColor(colors.surface1)
+    Column(
         Modifier
             .fillMaxWidth()
             .aspectRatio(0.72f)
-            .clip(shape)
-            .background(paletteColor(colors.bg)),
+            .island(paletteColor(colors.bg), Radius.tile)
+            .padding(start = 3.dp, end = 3.dp, top = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Box(Modifier.fillMaxWidth(0.55f).height(6.dp).background(strong, CircleShape))
-                for (width in listOf(0.9f, 0.7f, 0.8f)) {
-                    Box(Modifier.fillMaxWidth(width).height(4.dp).background(soft, CircleShape))
-                }
-            }
-            // Мини-плеер: карточка surface2 с акцентным прогрессом снизу.
-            Box(
-                Modifier
-                    .padding(horizontal = 5.dp)
-                    .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(paletteColor(colors.surface2)),
-            ) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.55f)
-                        .height(2.dp)
-                        .background(accent),
-                )
-            }
-            Spacer(Modifier.height(5.dp))
-            // Нижнее меню: четыре пункта на surface1, первый активный.
-            Row(
-                Modifier.fillMaxWidth().height(16.dp).background(paletteColor(colors.surface1)),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (index in 0 until 4) {
-                    Box(Modifier.size(5.dp).background(if (index == 0) accent else soft, CircleShape))
-                }
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .island(island, 6.dp)
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.fillMaxWidth(0.55f).height(6.dp).background(strong, CircleShape))
+            for (width in listOf(0.9f, 0.7f, 0.8f)) {
+                Box(Modifier.fillMaxWidth(width).height(4.dp).background(soft, CircleShape))
             }
         }
-        // Рамка поверх содержимого: полоса меню не перекрывает нижний край.
         Box(
-            Modifier
-                .matchParentSize()
-                .border(if (selected) 2.dp else 1.dp, if (selected) accent else paletteColor(colors.outline), shape),
-        )
+            Modifier.fillMaxWidth().height(14.dp).island(island, 5.dp).padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.fillMaxWidth().height(2.dp).background(strong.copy(alpha = 0.14f), CircleShape))
+            Box(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.55f).height(2.dp).background(accent, CircleShape))
+        }
+        Row(
+            Modifier.fillMaxWidth().height(11.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (index in 0 until 4) {
+                Box(Modifier.size(4.dp).background(if (index == 0) accent else soft, CircleShape))
+            }
+        }
     }
 }
 
-/** Кружок акцента 48 dp: исходный цвет 34 dp (не затемнённый под светлый тон), у выбранного кольцо цвета текста. */
+/**
+ * Кружок акцента 32 dp в зоне 44 dp: исходный цвет (не затемнённый под светлый тон), у
+ * выбранного кольцо цвета текста с зазором 3 dp.
+ */
 @Composable
-private fun Swatch(fill: Color, selected: Boolean, onClick: () -> Unit) {
+private fun Swatch(fill: Color, description: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(48.dp)
+            .size(44.dp)
             .clip(CircleShape)
-            .then(if (selected) Modifier.border(2.dp, Pl.text, CircleShape) else Modifier)
-            .clickable(onClick = onClick),
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(34.dp).background(fill, CircleShape))
+        if (selected) Box(Modifier.size(42.dp).border(2.dp, Pl.text, CircleShape))
+        Box(Modifier.size(32.dp).background(fill, CircleShape))
     }
 }
 
@@ -300,15 +275,19 @@ private fun Swatch(fill: Color, selected: Boolean, onClick: () -> Unit) {
 private fun CustomSwatch(onClick: () -> Unit) {
     val custom = AccentState.custom
     if (custom != null) {
-        Swatch(fill = AccentState.color, selected = true, onClick = onClick)
+        Swatch(fill = AccentState.color, description = "Свой цвет", selected = true, onClick = onClick)
         return
     }
     val dash = Pl.outline
     Box(
-        Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick),
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = "Свой цвет" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(48.dp)) {
+        Canvas(Modifier.size(32.dp)) {
             val stroke = 1.dp.toPx()
             drawCircle(
                 color = dash,
@@ -316,45 +295,56 @@ private fun CustomSwatch(onClick: () -> Unit) {
                 style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))),
             )
         }
-        PlIcon(R.drawable.ic_plus, 20.dp, Pl.text2)
+        PlIcon(R.drawable.ic_plus, 16.dp, Pl.text2)
     }
 }
 
-/** Образец: строка трека «играет» и две «таблетки» с текущим акцентом. */
+/** Образец: строка трека «играет» с дорожкой и две кнопки с текущим акцентом. */
 @Composable
 private fun PreviewCard() {
-    Row(
-        Modifier.fillMaxWidth().height(64.dp).padding(start = 16.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(coverPlaceholder("preview")),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.6f)))
-            EqBars(24.dp, Pl.accent, animated = false)
+    SettingCard {
+        SettingHead("Предпросмотр")
+        Spacer(Modifier.height(8.dp))
+        // Строка сама отступает на ROW_MARGIN, как в списке.
+        Box(Modifier.fillMaxWidth().height(64.dp)) {
+            Row(
+                Modifier.fillMaxSize().rowSurface(current = true).padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(48.dp).island(Color.Black, Radius.cover).background(coverPlaceholder("preview")),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.5f)))
+                    EqBars(24.dp, Color.White, animated = false)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    PlText("Ночной трамвай", PlType.bodyMedium, Pl.accentText, maxLines = 1)
+                    PlText("Северный Ветер", PlType.secondary, Pl.text2, maxLines = 1)
+                }
+                Spacer(Modifier.width(12.dp))
+                PlIcon(R.drawable.ic_heart_filled, 22.dp, Pl.accent)
+                Spacer(Modifier.width(12.dp))
+                PlIcon(R.drawable.ic_more, 20.dp, Pl.text3)
+            }
+            ThinRail(
+                { 0.4f },
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = ROW_MARGIN + 70.dp, end = ROW_MARGIN + 10.dp, bottom = 3.dp),
+            )
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText("Ночной трамвай", PlType.bodyStrong, Pl.accent, maxLines = 1)
-            PlText("Северный Ветер", PlType.secondary, Pl.text2, maxLines = 1)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlButton("Слушать", Modifier.weight(1f), height = 44.dp, icon = R.drawable.ic_play_filled)
+            PlButton(
+                "Перемешать",
+                Modifier.weight(1f),
+                kind = ButtonKind.OnCard,
+                height = 44.dp,
+                icon = R.drawable.ic_shuffle,
+            )
         }
-        Spacer(Modifier.width(12.dp))
-        PlIcon(R.drawable.ic_heart_filled, 22.dp, Pl.accent)
-        Spacer(Modifier.width(12.dp))
-        PlIcon(R.drawable.ic_more, 20.dp, Pl.text2)
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        PlButton("Слушать", Modifier.weight(1f), height = 44.dp, icon = R.drawable.ic_play_filled)
-        PlButton(
-            "Перемешать",
-            Modifier.weight(1f),
-            kind = ButtonKind.Secondary,
-            height = 44.dp,
-            icon = R.drawable.ic_shuffle,
-        )
     }
 }

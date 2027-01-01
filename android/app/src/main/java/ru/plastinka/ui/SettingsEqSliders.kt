@@ -142,8 +142,8 @@ private fun BandSlider(
     val currentBand by rememberUpdatedState(onBand)
     val currentCommit by rememberUpdatedState(onCommit)
     var pressed by remember { mutableStateOf(false) }
-    val accent = if (dimmed) Pl.textDisabled else Pl.accent
-    val handle = if (dimmed) Pl.textDisabled else Pl.text
+    val accent = if (dimmed) Pl.text3 else Pl.accent
+    val handle = if (dimmed) Pl.text3 else Pl.text
     val gridColor = Pl.surface3
     val zeroColor = Pl.outline
     val trackColor = Pl.surface4
@@ -199,7 +199,7 @@ private fun BandSlider(
         val clamped = gain.coerceIn(-EqSpec.GAIN_LIMIT, EqSpec.GAIN_LIMIT)
         val y = mid - clamped / EqSpec.GAIN_LIMIT.toFloat() * (bottom - top) / 2f
         drawLine(accent, Offset(centerX, mid), Offset(centerX, y), track, StrokeCap.Round)
-        drawCircle(handle, (if (pressed) 10.dp else 8.dp).toPx(), Offset(centerX, y))
+        drawCircle(handle, (if (pressed) 9.dp else 7.dp).toPx(), Offset(centerX, y))
     }
 }
 
@@ -215,8 +215,8 @@ fun EqPreampSlider(
     val currentChange by rememberUpdatedState(onChange)
     val currentCommit by rememberUpdatedState(onCommit)
     var pressed by remember { mutableStateOf(false) }
-    val accent = if (dimmed) Pl.textDisabled else Pl.accent
-    val handle = if (dimmed) Pl.textDisabled else Pl.text
+    val accent = if (dimmed) Pl.text3 else Pl.accent
+    val handle = if (dimmed) Pl.text3 else Pl.text
     val trackColor = Pl.surface4
     val midColor = Pl.outline
     Canvas(
@@ -264,6 +264,6 @@ fun EqPreampSlider(
         val clamped = tenths.coerceIn(-EqSpec.GAIN_LIMIT, EqSpec.GAIN_LIMIT)
         val x = mid + clamped / EqSpec.GAIN_LIMIT.toFloat() * (right - left) / 2f
         drawLine(accent, Offset(mid, centerY), Offset(x, centerY), track, StrokeCap.Round)
-        drawCircle(handle, (if (pressed) 10.dp else 8.dp).toPx(), Offset(x, centerY))
+        drawCircle(handle, (if (pressed) 9.dp else 7.dp).toPx(), Offset(x, centerY))
     }
 }

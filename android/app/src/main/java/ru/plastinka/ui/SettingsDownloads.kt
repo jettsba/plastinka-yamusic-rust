@@ -6,12 +6,9 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
@@ -76,38 +73,26 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val ui by DownloadHolder.state.collectAsStateWithLifecycle()
     val label = rememberDownloadFolderLabel()
     SettingsPageScaffold("Скачивание", onBack) {
-        GroupCard {
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
-                PlText("Папка для скачивания", PlType.bodyStrong)
-                Spacer(Modifier.height(2.dp))
-                PlText(
-                    label ?: "Не выбрана. Выбрать папку предложат при первом «Скачать»",
-                    PlType.caption,
-                    Pl.text3,
-                )
-                Spacer(Modifier.height(10.dp))
+        SettingCards {
+            SettingCard {
+                SettingHead("Папка для скачивания", label ?: "Не выбрана. Выбрать папку предложат при первом «Скачать»")
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PlButton("Изменить…", kind = ButtonKind.Secondary, height = 40.dp, onClick = DownloadHolder::requestPick)
+                    PlButton("Изменить…", kind = ButtonKind.OnCard, height = 40.dp, onClick = DownloadHolder::requestPick)
                     PlButton(
                         "Открыть папку",
-                        kind = ButtonKind.Secondary,
+                        kind = ButtonKind.OnCard,
                         height = 40.dp,
                         enabled = label != null,
                         onClick = Prefs.downloadTree?.let { tree -> { openFolder(context, tree) } },
                     )
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)) {
-                PlText("Скачивание треков", PlType.bodyStrong)
-                Spacer(Modifier.height(2.dp))
-                PlText(
-                    if (ui.active) ui.progress else DOWNLOAD_HINT,
-                    PlType.caption,
-                    Pl.text3,
-                )
+            SettingCard {
+                SettingHead("Скачивание треков", if (ui.active) ui.progress else DOWNLOAD_HINT)
                 if (ui.active) {
-                    Spacer(Modifier.height(10.dp))
-                    PlButton("Отменить", kind = ButtonKind.Secondary, height = 40.dp, onClick = DownloadHolder::cancel)
+                    Spacer(Modifier.height(12.dp))
+                    PlButton("Отменить", kind = ButtonKind.OnCard, height = 40.dp, onClick = DownloadHolder::cancel)
                 }
             }
         }

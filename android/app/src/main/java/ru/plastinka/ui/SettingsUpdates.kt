@@ -1,9 +1,9 @@
 package ru.plastinka.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -22,69 +22,68 @@ fun UpdatesScreen(onBack: () -> Unit) {
     val state by UpdateHolder.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     SettingsPageScaffold("Обновления", onBack) {
-        GroupCard {
-            StatusRow("Установленная версия", "Установлена версия ${UpdateHolder.installedVersion}")
-            ToggleRow(
+        SettingCards {
+            SettingCard { SettingHead("Установленная версия", "Установлена версия ${UpdateHolder.installedVersion}") }
+            ToggleCard(
                 title = "Проверять обновления автоматически",
-                subtitle = "При запуске, не чаще раза в 6 часов. Файл — только из релиза проекта, " +
+                hint = "При запуске, не чаще раза в 6 часов. Файл — только из релиза проекта, " +
                     "SHA-256 проверяется",
                 checked = Prefs.autoUpdate,
                 onChange = Prefs::changeAutoUpdate,
             )
-            Column(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PlText("Проверка обновлений", PlType.secondaryStrong)
-                PlText(state.status(), PlType.caption, Pl.text3)
-                when (val s = state) {
-                    is UpdateState.Checking -> CheckPill(false)
-                    is UpdateState.Downloading -> PlButton(
-                        "Отмена",
-                        kind = ButtonKind.Secondary,
-                        height = 40.dp,
-                        fillWidth = true,
-                        onClick = UpdateHolder::cancel,
-                    )
-                    is UpdateState.Ready -> {
-                        PlButton(
-                            "Установить",
+            SettingCard {
+                SettingHead("Проверка обновлений", state.status())
+                Spacer(Modifier.height(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (val s = state) {
+                        is UpdateState.Checking -> CheckPill(false)
+                        is UpdateState.Downloading -> PlButton(
+                            "Отмена",
+                            kind = ButtonKind.OnCard,
                             height = 40.dp,
                             fillWidth = true,
-                            onClick = { UpdateHolder.install(context) },
+                            onClick = UpdateHolder::cancel,
                         )
-                        CheckPill(true)
-                    }
-                    is UpdateState.Available -> {
-                        if (s.found.apk != null) {
+                        is UpdateState.Ready -> {
                             PlButton(
-                                "Скачать и установить",
+                                "Установить",
                                 height = 40.dp,
                                 fillWidth = true,
-                                onClick = UpdateHolder::download,
+                                onClick = { UpdateHolder.install(context) },
                             )
-                        } else {
+                            CheckPill(true)
+                        }
+                        is UpdateState.Available -> {
+                            if (s.found.apk != null) {
+                                PlButton(
+                                    "Скачать и установить",
+                                    height = 40.dp,
+                                    fillWidth = true,
+                                    onClick = UpdateHolder::download,
+                                )
+                            } else {
+                                PlButton(
+                                    "Открыть страницу релиза",
+                                    height = 40.dp,
+                                    fillWidth = true,
+                                    onClick = { openUrl(context, s.found.pageUrl) },
+                                )
+                            }
+                            CheckPill(true)
+                        }
+                        is UpdateState.Failed -> {
+                            // GitHub у части провайдеров не отвечает: страницу релиза можно открыть в браузере.
                             PlButton(
                                 "Открыть страницу релиза",
+                                kind = ButtonKind.OnCard,
                                 height = 40.dp,
                                 fillWidth = true,
-                                onClick = { openUrl(context, s.found.pageUrl) },
+                                onClick = { openUrl(context, updateLatestPage()) },
                             )
+                            CheckPill(true)
                         }
-                        CheckPill(true)
+                        else -> CheckPill(true)
                     }
-                    is UpdateState.Failed -> {
-                        // GitHub у части провайдеров не отвечает: страницу релиза можно открыть в браузере.
-                        PlButton(
-                            "Открыть страницу релиза",
-                            kind = ButtonKind.Secondary,
-                            height = 40.dp,
-                            fillWidth = true,
-                            onClick = { openUrl(context, updateLatestPage()) },
-                        )
-                        CheckPill(true)
-                    }
-                    else -> CheckPill(true)
                 }
             }
         }
@@ -100,7 +99,7 @@ fun UpdatesScreen(onBack: () -> Unit) {
 private fun CheckPill(enabled: Boolean) {
     PlButton(
         "Проверить обновления",
-        kind = ButtonKind.Secondary,
+        kind = ButtonKind.OnCard,
         height = 40.dp,
         fillWidth = true,
         enabled = enabled,

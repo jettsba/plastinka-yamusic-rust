@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.os.SystemClock
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,7 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -129,8 +124,8 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
             else -> {
                 val data = snapshot.view(now, todayLocal(), shown)
                 Column(
-                    Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.padding(horizontal = PAGE_INSET),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PairRow(
                         { StatCard("Сегодня", formatLong(data.totals.day), it) },
@@ -153,19 +148,15 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
                         { StatCard("Рекорд", daysText(data.best), it, flameDays = data.best) },
                     )
                 }
-                Spacer(Modifier.height(20.dp))
                 SectionTitle("Карта прослушиваний")
-                Spacer(Modifier.height(12.dp))
                 ListenHeatmapCard(shown.days, todayLocal())
-                Spacer(Modifier.height(20.dp))
                 SectionTitle("Эта неделя")
-                Spacer(Modifier.height(12.dp))
                 WeekCard(data)
                 devices?.invoke(this)
                 Spacer(Modifier.height(20.dp))
                 Column(
-                    Modifier.padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    Modifier.padding(horizontal = PAGE_INSET),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PairRow(
                         { PlButton("Поделиться", it, kind = ButtonKind.Secondary, fillWidth = true, onClick = { share(context, data) }) },
@@ -199,47 +190,28 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
     }
 
     pendingRestore?.let { copy ->
-        AlertDialog(
-            onDismissRequest = { pendingRestore = null },
-            containerColor = Pl.surface2,
-            title = { PlText("Восстановить статистику из копии?", PlType.headline) },
-            text = { PlText(restoreConfirmText(copy, todayLocal()), PlType.secondary, Pl.text2) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingRestore = null
-                    if (ListenTimeHolder.restore(copy)) toast(context, "Статистика восстановлена")
-                }) { PlText("Восстановить", PlType.secondaryStrong, Pl.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRestore = null }) {
-                    PlText("Отмена", PlType.secondaryStrong, Pl.text2)
-                }
+        PlDialog(
+            title = "Восстановить статистику из копии?",
+            onDismiss = { pendingRestore = null },
+            text = restoreConfirmText(copy, todayLocal()),
+            confirm = "Восстановить",
+            onConfirm = {
+                pendingRestore = null
+                if (ListenTimeHolder.restore(copy)) toast(context, "Статистика восстановлена")
             },
         )
     }
 
     if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { confirmReset = false },
-            containerColor = Pl.surface2,
-            title = { PlText("Сбросить время прослушивания?", PlType.headline) },
-            text = {
-                PlText(
-                    "Время по дням и прошлая сессия обнулятся. Серия и рекорд останутся. Отменить нельзя.",
-                    PlType.secondary,
-                    Pl.text2,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmReset = false
-                    ListenTimeHolder.resetTime()
-                }) { PlText("Сбросить", PlType.secondaryStrong, Pl.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmReset = false }) {
-                    PlText("Отмена", PlType.secondaryStrong, Pl.text2)
-                }
+        PlDialog(
+            title = "Сбросить время прослушивания?",
+            onDismiss = { confirmReset = false },
+            text = "Время по дням и прошлая сессия обнулятся. Серия и рекорд останутся. Отменить нельзя.",
+            confirm = "Сбросить",
+            confirmKind = ButtonKind.Danger,
+            onConfirm = {
+                confirmReset = false
+                ListenTimeHolder.resetTime()
             },
         )
     }
@@ -262,7 +234,7 @@ fun HeaderStreak(onOpen: (() -> Unit)?) {
     Spacer(Modifier.width(8.dp))
 }
 
-/** «Таблетка» 36 dp: огонёк цвета серии и число дней; нулевая серия — серый огонёк. */
+/** Кнопка 36 dp: огонёк цвета серии и число дней; нулевая серия — серый огонёк. */
 @Composable
 fun StreakChip(days: Long, onClick: () -> Unit) {
     val c = flame(days).color
@@ -270,8 +242,7 @@ fun StreakChip(days: Long, onClick: () -> Unit) {
     Row(
         Modifier
             .height(36.dp)
-            .clip(CircleShape)
-            .background(Pl.surface3, CircleShape)
+            .island(Pl.surface3, Radius.control)
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = description }
             .padding(start = 10.dp, end = 12.dp),
@@ -286,13 +257,13 @@ fun StreakChip(days: Long, onClick: () -> Unit) {
 /** Пояснение вместо статистики (плагин выключен, файл читается). */
 @Composable
 private fun Note(text: String) {
-    PlText(text, PlType.body, Pl.text2, Modifier.padding(horizontal = 20.dp))
+    PlText(text, PlType.body, Pl.text2, Modifier.padding(horizontal = PAGE_INSET))
 }
 
 /** Две карточки в ряд поровну; пустая вторая — просто пустое место. */
 @Composable
 private fun PairRow(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         first(Modifier.weight(1f))
         second(Modifier.weight(1f))
     }
@@ -301,22 +272,19 @@ private fun PairRow(first: @Composable (Modifier) -> Unit, second: @Composable (
 /** Карточка: подпись и значение; [flameDays] — огонёк серии слева от значения. */
 @Composable
 private fun StatCard(label: String, value: String, modifier: Modifier, flameDays: Long? = null) {
-    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier
-            .clip(shape)
-            .background(Pl.surface1, shape)
-            .border(1.dp, Pl.border, shape)
-            .padding(16.dp),
+            .island(Pl.surface2, Radius.card)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        PlText(label, PlType.secondary, Pl.text3)
+        PlText(label, PlType.secondary, Pl.text2)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (flameDays != null) {
                 val c = flame(flameDays).color
                 PlIcon(R.drawable.ic_flame, 22.dp, Color(c.r, c.g, c.b))
             }
-            PlText(value, PlType.headline)
+            PlText(value, PlType.title)
         }
     }
 }
@@ -324,16 +292,13 @@ private fun StatCard(label: String, value: String, modifier: Modifier, flameDays
 /** Неделя Пн–Вс: день, дата, полоска и время; сегодняшний день выделен, будущие приглушены. */
 @Composable
 private fun WeekCard(data: StatsView) {
-    val shape = RoundedCornerShape(20.dp)
     val longest = data.week.days.maxOrNull() ?: 0L
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = PAGE_INSET)
             .fillMaxWidth()
-            .clip(shape)
-            .background(Pl.surface1, shape)
-            .border(1.dp, Pl.border, shape)
-            .padding(12.dp),
+            .island(Pl.surface2, Radius.card)
+            .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         for ((index, secs) in data.week.days.withIndex()) {
@@ -345,12 +310,10 @@ private fun WeekCard(data: StatsView) {
                 today -> Pl.text
                 else -> Pl.text2
             }
-            val rowShape = RoundedCornerShape(14.dp)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(rowShape)
-                    .background(if (today) Pl.surface3 else Color.Transparent, rowShape)
+                    .island(if (today) Pl.tint(0.07f) else Color.Transparent, Radius.control)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -366,14 +329,14 @@ private fun WeekCard(data: StatsView) {
                     Pl.text3,
                     Modifier.width(44.dp),
                 )
-                Box(Modifier.weight(1f).height(8.dp)) {
+                Box(Modifier.weight(1f).height(6.dp).background(Pl.tint(0.14f), CircleShape)) {
                     if (longest > 0 && secs > 0) {
                         val fraction = (secs.toDouble() / longest.toDouble()).toFloat().coerceIn(0.02f, 1f)
                         Box(
                             Modifier
                                 .fillMaxWidth(fraction)
-                                .height(8.dp)
-                                .background(if (today) Pl.accent else Pl.accent.copy(alpha = 0.5f), CircleShape),
+                                .height(6.dp)
+                                .background(Pl.accent, CircleShape),
                         )
                     }
                 }
@@ -500,17 +463,12 @@ private fun ColumnScope.DevicesBlock() {
     val snapshot by ListenTimeHolder.state.collectAsStateWithLifecycle()
     if (!Prefs.listenTime || !Prefs.listenSync || sync.others.isEmpty()) return
     val today = todayLocal()
-    Spacer(Modifier.height(20.dp))
     SectionTitle("Устройства")
-    Spacer(Modifier.height(12.dp))
-    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = PAGE_INSET)
             .fillMaxWidth()
-            .clip(shape)
-            .background(Pl.surface1, shape)
-            .border(1.dp, Pl.border, shape)
+            .island(Pl.surface2, Radius.card)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -533,7 +491,7 @@ private fun DeviceRow(name: String, caption: String, total: Long, updated: Strin
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PlText(name, PlType.bodyStrong, maxLines = 1)
-            PlText(caption, PlType.secondary, Pl.text3)
+            PlText(caption, PlType.secondary, Pl.text2)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PlText("всего ${formatLong(total)}", PlType.secondary)

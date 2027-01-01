@@ -1,22 +1,11 @@
 package ru.plastinka.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,9 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -35,7 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import ru.plastinka.PlastinkaApp
-import ru.plastinka.R
 import ru.plastinka.data.ArtistRef
 import ru.plastinka.data.CopyName
 import ru.plastinka.data.FckState
@@ -54,15 +40,13 @@ import ru.plastinka.playback.currentTrack
 @Composable
 fun PluginsScreen(onBack: () -> Unit, onOpenStats: () -> Unit = {}) {
     SettingsPageScaffold("Плагины", onBack) {
-        FckCensorCard()
-        Spacer(Modifier.height(12.dp))
-        SloplessCard()
-        Spacer(Modifier.height(12.dp))
-        CopyNameCard()
-        Spacer(Modifier.height(12.dp))
-        VibeCard()
-        Spacer(Modifier.height(12.dp))
-        ListenTimeCard(onOpenStats)
+        SettingCards {
+            FckCensorCard()
+            SloplessCard()
+            CopyNameCard()
+            VibeCard()
+            ListenTimeCard(onOpenStats)
+        }
     }
 }
 
@@ -70,86 +54,94 @@ fun PluginsScreen(onBack: () -> Unit, onOpenStats: () -> Unit = {}) {
 
 @Composable
 private fun VibeCard() {
-    GroupCard {
-        ToggleRow(
-            title = "VibeColorizer",
-            subtitle = "Цвет «Моей волны» и спектра под обложку играющего трека",
-            checked = Prefs.vibeColorizer,
-            onChange = Prefs::changeVibeColorizer,
-        )
-    }
+    ToggleCard(
+        title = "VibeColorizer",
+        hint = "Цвет «Моей волны» и спектра под обложку играющего трека",
+        checked = Prefs.vibeColorizer,
+        onChange = Prefs::changeVibeColorizer,
+    )
 }
 
 // ----------------------------------------------------------------- YandexMusicTime
 
 @Composable
 private fun ListenTimeCard(onOpenStats: () -> Unit) {
-    GroupCard {
-        ToggleRow(
-            title = "YandexMusicTime",
-            subtitle = "Время прослушивания по дням и серия дней подряд",
-            checked = Prefs.listenTime,
-            onChange = Prefs::changeListenTime,
-        )
-        if (Prefs.listenTime) {
-            ToggleRow(
-                title = "Серия дней подряд",
-                subtitle = "Огонёк с числом дней рядом с аватаркой. Пропущенный день обнуляет серию; " +
-                    "если скрыть огонёк, счёт не сбрасывается",
-                checked = Prefs.listenStreak,
-                onChange = Prefs::changeListenStreak,
-            )
-            ToggleRow(
-                title = "Пункт «Статистика» в меню",
-                subtitle = "Строка в «Коллекции» с временем по периодам и серией",
-                checked = Prefs.listenMenu,
-                onChange = Prefs::changeListenMenu,
-            )
-            StatusRow(
-                "Экран статистики",
-                "Открывается и при скрытой строке в «Коллекции»",
-                "Открыть",
-                onOpenStats,
-            )
-            StatusRow(
-                "Резервные копии",
-                "Каждый день, последние 30 копий. Если файл статистики пропадёт или испортится, " +
-                    "Plastinka восстановит его сама",
-            )
-            ToggleRow(
-                title = "Синхронизировать между устройствами",
-                subtitle = "Через ваш аккаунт Яндекса, тем же входом",
-                checked = Prefs.listenSync,
-                onChange = Prefs::changeListenSync,
-            )
-            if (Prefs.listenSync) {
-                val sync by DeviceSyncHolder.ui.collectAsStateWithLifecycle()
-                val synced = sync.syncedAt?.let { localText(it, "HH:mm") }
-                StatusRow(
-                    "Состояние синхронизации",
-                    rowText(sync.busy, synced, sync.others.size, sync.error),
-                    if (sync.busy) null else "Синхронизировать",
-                ) { DeviceSyncHolder.request(SyncReason.Button) }
-            }
-        }
+    ToggleCard(
+        title = "YandexMusicTime",
+        hint = "Время прослушивания по дням и серия дней подряд",
+        checked = Prefs.listenTime,
+        onChange = Prefs::changeListenTime,
+        details = if (Prefs.listenTime) {
+            { ListenTimeDetails(onOpenStats) }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun ListenTimeDetails(onOpenStats: () -> Unit) {
+    SubToggle(
+        title = "Серия дней подряд",
+        hint = "Огонёк с числом дней рядом с аватаркой. Пропущенный день обнуляет серию; " +
+            "если скрыть огонёк, счёт не сбрасывается",
+        checked = Prefs.listenStreak,
+        onChange = Prefs::changeListenStreak,
+    )
+    SubToggle(
+        title = "Пункт «Статистика» в меню",
+        hint = "Строка в «Коллекции» с временем по периодам и серией",
+        checked = Prefs.listenMenu,
+        onChange = Prefs::changeListenMenu,
+    )
+    StatusRow(
+        "Экран статистики",
+        "Открывается и при скрытой строке в «Коллекции»",
+        "Открыть",
+        onAction = onOpenStats,
+    )
+    StatusRow(
+        "Резервные копии",
+        "Каждый день, последние 30 копий. Если файл статистики пропадёт или испортится, " +
+            "Plastinka восстановит его сама",
+    )
+    SubToggle(
+        title = "Синхронизировать между устройствами",
+        hint = "Через ваш аккаунт Яндекса, тем же входом",
+        checked = Prefs.listenSync,
+        onChange = Prefs::changeListenSync,
+    )
+    if (Prefs.listenSync) {
+        val sync by DeviceSyncHolder.ui.collectAsStateWithLifecycle()
+        val synced = sync.syncedAt?.let { localText(it, "HH:mm") }
+        // Длинная кнопка рядом с текстом не помещается — ставим под ним.
+        StatusRow(
+            "Состояние синхронизации",
+            rowText(sync.busy, synced, sync.others.size, sync.error),
+            if (sync.busy) null else "Синхронизировать",
+            below = true,
+        ) { DeviceSyncHolder.request(SyncReason.Button) }
     }
 }
 
-/** Строка состояния плагина: текст и, если нужно, небольшая кнопка справа. */
+/** Строка состояния плагина в его карточке: текст и, если нужно, небольшая кнопка справа или ([below]) под ним. */
 @Composable
-internal fun StatusRow(title: String, text: String, action: String? = null, onAction: () -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(title, PlType.secondaryStrong)
-            PlText(text, PlType.caption, Pl.text3)
+private fun StatusRow(
+    title: String,
+    text: String,
+    action: String? = null,
+    below: Boolean = false,
+    onAction: () -> Unit = {},
+) {
+    SubBlock {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { SettingHead(title, text, PlType.bodyMedium) }
+            if (action != null && !below) {
+                Spacer(Modifier.width(12.dp))
+                PlButton(action, kind = ButtonKind.OnCard, height = 36.dp, onClick = onAction)
+            }
         }
-        if (action != null) {
-            Spacer(Modifier.width(12.dp))
-            PlButton(action, kind = ButtonKind.Secondary, height = 36.dp, onClick = onAction)
-        }
+        if (action != null && below) PlButton(action, kind = ButtonKind.OnCard, height = 36.dp, onClick = onAction)
     }
 }
 
@@ -157,49 +149,56 @@ internal fun StatusRow(title: String, text: String, action: String? = null, onAc
 
 @Composable
 private fun FckCensorCard() {
-    GroupCard {
-        ToggleRow(
-            title = "FckCensor",
-            subtitle = "Названия, обложки и звук без цензуры: из списка FckCensorData, " +
-                "explicit-версия из каталога Яндекса или ваш файл. Звук играет потоком",
-            checked = Prefs.fckCensor,
-            onChange = Prefs::changeFckCensor,
-        )
-        if (Prefs.fckCensor) {
-            val app = LocalContext.current.applicationContext as? PlastinkaApp
-            val state by (app?.fckCensor?.state ?: remember { MutableStateFlow<FckState>(FckState.Off) })
-                .collectAsStateWithLifecycle()
-            when (val s = state) {
-                FckState.Off, FckState.Loading -> StatusRow("Список", "Загружаем список…")
-                is FckState.Ready -> StatusRow(
-                    "Список",
-                    if (s.count == 0) "Список загружен, замен в нём нет" else "Замен в списке: ${s.count}",
-                    "Обновить",
-                ) { app?.fckCensor?.retry() }
-                is FckState.Failed -> StatusRow(
-                    "Список не загружен",
-                    "${s.message.replaceFirstChar { it.uppercase() }}. Замены не действуют, пока список не получен",
-                    "Повторить",
-                ) { app?.fckCensor?.retry() }
-            }
-            ToggleRow(
-                title = "Искать версию без цензуры",
-                subtitle = "Если на Яндексе есть explicit-версия трека, играет она. " +
-                    "В поиск Яндекса уходят исполнитель и название трека",
-                checked = Prefs.fckExplicit,
-                onChange = Prefs::changeFckExplicit,
-            )
-            val replaced = app?.fckCensor?.replacementCount() ?: 0
-            StatusRow(
-                "Ручные замены",
-                "$replaced ${replacementsWord(replaced)}. Меню трека «…» → «Заменить на…» или «Свой файл…»",
-            )
-        }
+    ToggleCard(
+        title = "FckCensor",
+        hint = "Названия, обложки и звук без цензуры: из списка FckCensorData, " +
+            "explicit-версия из каталога Яндекса или ваш файл. Звук играет потоком",
+        checked = Prefs.fckCensor,
+        onChange = Prefs::changeFckCensor,
+        details = if (Prefs.fckCensor) {
+            { FckCensorDetails() }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun FckCensorDetails() {
+    val app = LocalContext.current.applicationContext as? PlastinkaApp
+    val state by (app?.fckCensor?.state ?: remember { MutableStateFlow<FckState>(FckState.Off) })
+        .collectAsStateWithLifecycle()
+    when (val s = state) {
+        FckState.Off, FckState.Loading -> StatusRow("Список", "Загружаем список…")
+        is FckState.Ready -> StatusRow(
+            "Список",
+            if (s.count == 0) "Список загружен, замен в нём нет" else "Замен в списке: ${s.count}",
+            "Обновить",
+        ) { app?.fckCensor?.retry() }
+        is FckState.Failed -> StatusRow(
+            "Список не загружен",
+            "${s.message.replaceFirstChar { it.uppercase() }}. Замены не действуют, пока список не получен",
+            "Повторить",
+        ) { app?.fckCensor?.retry() }
     }
-    SettingsNote(
+    SubToggle(
+        title = "Искать версию без цензуры",
+        hint = "Если на Яндексе есть explicit-версия трека, играет она. " +
+            "В поиск Яндекса уходят исполнитель и название трека",
+        checked = Prefs.fckExplicit,
+        onChange = Prefs::changeFckExplicit,
+    )
+    val replaced = app?.fckCensor?.replacementCount() ?: 0
+    StatusRow(
+        "Ручные замены",
+        "$replaced ${replacementsWord(replaced)}. Меню трека «…» → «Заменить на…» или «Свой файл…»",
+    )
+    PlText(
         "Названия и обложки меняются сразу. Ручные замены действуют сразу, в том числе в очереди; " +
             "явно выбранный файл только читается и нигде не копируется. Звук из списка и explicit-версия " +
             "заменяются со следующего трека, играющий доиграет как есть.",
+        PlType.caption,
+        Pl.text3,
     )
 }
 
@@ -233,73 +232,63 @@ private fun artistsCount(n: Int): String {
 @Composable
 private fun SloplessCard() {
     var askDislike by remember { mutableStateOf(false) }
-    GroupCard {
-        ToggleRow(
-            title = "Slopless",
-            subtitle = "Метки ИИ-исполнителей и ИИ-треков по базе slopless.art. " +
-                "В сервис уходят только номера исполнителей, не ваш аккаунт",
-            checked = Prefs.slopless,
-            onChange = Prefs::changeSlopless,
-        )
-        if (Prefs.slopless) {
-            ToggleRow(
-                title = "Пропускать ИИ-треки",
-                subtitle = "В очереди. Трек, включённый вручную, играет",
-                checked = Prefs.slopAutoskip,
-                onChange = Prefs::changeSlopAutoskip,
-            )
-            ToggleRow(
-                title = "Ставить «Не нравится»",
-                subtitle = "Пропущенным ИИ-трекам. Это запись в ваш аккаунт: включается после подтверждения",
-                checked = Prefs.slopDislike,
-                onChange = { on -> if (on) askDislike = true else Prefs.changeSlopDislike(false) },
-            )
-            val slop = (LocalContext.current.applicationContext as? PlastinkaApp)?.slopless
-            val status by (slop?.status ?: remember { MutableStateFlow(SlopStatus()) })
-                .collectAsStateWithLifecycle()
-            val uri = LocalUriHandler.current
-            val error = status.error
-            if (error != null) {
-                StatusRow(
-                    "База",
-                    "Не удалось получить данные: $error. Метки появятся, когда связь восстановится. " +
-                        "Проверено: ${artistsCount(status.known)}",
-                    "slopless.art",
-                ) { uri.openUri(Slopless.SITE_URL) }
-            } else {
-                StatusRow("База", "Проверено: ${artistsCount(status.known)}", "slopless.art") {
-                    uri.openUri(Slopless.SITE_URL)
-                }
-            }
-        }
-    }
+    ToggleCard(
+        title = "Slopless",
+        hint = "Метки ИИ-исполнителей и ИИ-треков по базе slopless.art. " +
+            "В сервис уходят только номера исполнителей, не ваш аккаунт",
+        checked = Prefs.slopless,
+        onChange = Prefs::changeSlopless,
+        details = if (Prefs.slopless) {
+            { SloplessDetails(onAskDislike = { askDislike = true }) }
+        } else {
+            null
+        },
+    )
     if (askDislike) {
-        AlertDialog(
-            onDismissRequest = { askDislike = false },
-            containerColor = Pl.surface2,
-            title = { PlText("Ставить «Не нравится» ИИ-трекам?", PlType.headline) },
-            text = {
-                PlText(
-                    "Slopless будет отмечать пропущенные ИИ-треки как «Не нравится» в вашем аккаунте. " +
-                        "Это меняет рекомендации и видно на всех устройствах. Снять отметку можно в списке " +
-                        "«Не нравится» на сайте музыки.",
-                    PlType.body,
-                    Pl.text2,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    askDislike = false
-                    Prefs.changeSlopDislike(true)
-                }) { PlText("Разрешить", PlType.secondaryStrong, Pl.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { askDislike = false }) {
-                    PlText("Отмена", PlType.secondaryStrong, Pl.text2)
-                }
+        PlDialog(
+            title = "Ставить «Не нравится» ИИ-трекам?",
+            onDismiss = { askDislike = false },
+            text = "Slopless будет отмечать пропущенные ИИ-треки как «Не нравится» в вашем аккаунте. " +
+                "Это меняет рекомендации и видно на всех устройствах. Снять отметку можно в списке " +
+                "«Не нравится» на сайте музыки.",
+            confirm = "Разрешить",
+            onConfirm = {
+                askDislike = false
+                Prefs.changeSlopDislike(true)
             },
         )
     }
+}
+
+@Composable
+private fun SloplessDetails(onAskDislike: () -> Unit) {
+    SubToggle(
+        title = "Пропускать ИИ-треки",
+        hint = "В очереди. Трек, включённый вручную, играет",
+        checked = Prefs.slopAutoskip,
+        onChange = Prefs::changeSlopAutoskip,
+    )
+    SubToggle(
+        title = "Ставить «Не нравится»",
+        hint = "Пропущенным ИИ-трекам. Это запись в ваш аккаунт: включается после подтверждения",
+        checked = Prefs.slopDislike,
+        onChange = { on -> if (on) onAskDislike() else Prefs.changeSlopDislike(false) },
+    )
+    val slop = (LocalContext.current.applicationContext as? PlastinkaApp)?.slopless
+    val status by (slop?.status ?: remember { MutableStateFlow(SlopStatus()) })
+        .collectAsStateWithLifecycle()
+    val uri = LocalUriHandler.current
+    val error = status.error
+    StatusRow(
+        "База",
+        if (error != null) {
+            "Не удалось получить данные: $error. Метки появятся, когда связь восстановится. " +
+                "Проверено: ${artistsCount(status.known)}"
+        } else {
+            "Проверено: ${artistsCount(status.known)}"
+        },
+        "slopless.art",
+    ) { uri.openUri(Slopless.SITE_URL) }
 }
 
 // ----------------------------------------------------------------- CopyTrackName
@@ -317,29 +306,31 @@ private val sampleTrack = Track(
 
 @Composable
 private fun CopyNameCard() {
-    GroupCard {
-        ToggleRow(
-            title = "CopyTrackName",
-            subtitle = "Свой формат для «Поделиться» → «Скопировать название» в меню трека. Без плагина название копируется как «Исполнитель — Название»",
-            checked = Prefs.copyName,
-            onChange = Prefs::changeCopyName,
+    ToggleCard(
+        title = "CopyTrackName",
+        hint = "Свой формат для «Поделиться» → «Скопировать название» в меню трека. Без плагина название копируется как «Исполнитель — Название»",
+        checked = Prefs.copyName,
+        onChange = Prefs::changeCopyName,
+        details = if (Prefs.copyName) {
+            { CopyFormat() }
+        } else {
+            null
+        },
+    )
+}
+
+@Composable
+private fun CopyFormat() {
+    val queue by QueueHolder.state.collectAsStateWithLifecycle()
+    val example = CopyName.format(Prefs.copyFormat, queue.currentTrack() ?: sampleTrack)
+    SubBlock {
+        PlText("Формат", PlType.bodyMedium)
+        FormatField()
+        PlText(
+            "{artist} — исполнители, {title} — название, {album} — альбом. Сейчас: $example",
+            PlType.secondary,
+            Pl.text2,
         )
-        if (Prefs.copyName) {
-            val queue by QueueHolder.state.collectAsStateWithLifecycle()
-            val example = CopyName.format(Prefs.copyFormat, queue.currentTrack() ?: sampleTrack)
-            Column(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PlText("Формат", PlType.secondaryStrong)
-                FormatField()
-                PlText(
-                    "{artist} — исполнители, {title} — название, {album} — альбом. Сейчас: $example",
-                    PlType.caption,
-                    Pl.text3,
-                )
-            }
-        }
     }
 }
 
@@ -351,36 +342,16 @@ private fun CopyNameCard() {
 @Composable
 private fun FormatField() {
     val focus = LocalFocusManager.current
-    val shape = CircleShape
-    BasicTextField(
+    PlField(
         value = Prefs.copyFormat,
         onValueChange = Prefs::changeCopyFormat,
-        singleLine = true,
-        textStyle = PlType.body.copy(color = Pl.text),
-        cursorBrush = SolidColor(Pl.accent),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-        modifier = Modifier
-            .fillMaxWidth()
-            .onFocusChanged { state ->
-                if (!state.isFocused && Prefs.copyFormat.isBlank()) {
-                    Prefs.changeCopyFormat(CopyName.DEFAULT_FORMAT)
-                }
-            },
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(shape)
-                    .background(Pl.surface2, shape)
-                    .border(1.dp, Pl.outline, shape)
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (Prefs.copyFormat.isEmpty()) PlText(CopyName.DEFAULT_FORMAT, PlType.body, Pl.text3)
-                inner()
+        placeholder = CopyName.DEFAULT_FORMAT,
+        modifier = Modifier.onFocusChanged { state ->
+            if (!state.isFocused && Prefs.copyFormat.isBlank()) {
+                Prefs.changeCopyFormat(CopyName.DEFAULT_FORMAT)
             }
         },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
     )
 }

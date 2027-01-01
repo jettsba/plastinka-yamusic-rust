@@ -48,19 +48,19 @@ fun WhatsNewScreen(onBack: () -> Unit) {
     val releases = remember(context) { Changelog.releases(context) }
     SettingsPageScaffold("Что нового", onBack) {
         if (releases.isEmpty()) {
-            PlText("Список изменений недоступен", PlType.secondary, Pl.text2, Modifier.padding(horizontal = 20.dp))
+            PlText("Список изменений недоступен", PlType.secondary, Pl.text2, Modifier.padding(horizontal = PAGE_INSET))
         }
-        for (release in releases) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlText("Версия ${release.version}", PlType.title, modifier = Modifier.weight(1f))
-                PlText(release.date, PlType.secondary, Pl.text3)
+        SettingCards {
+            for (release in releases) {
+                SettingCard {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        PlText("Версия ${release.version}", PlType.bodyStrong, modifier = Modifier.weight(1f))
+                        PlText(release.date, PlType.secondary, Pl.text3)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    ChangelogItems(release.items)
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            ChangelogItems(release.items, Modifier.padding(horizontal = 20.dp))
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -106,7 +106,7 @@ fun WhatsNewDialog(release: Changelog.Release, onDismiss: () -> Unit) {
         Prefs.markWhatsNewSeen(release.version)
         onDismiss()
     }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(Radius.island)
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(
             Modifier
@@ -114,8 +114,8 @@ fun WhatsNewDialog(release: Changelog.Release, onDismiss: () -> Unit) {
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Pl.surface2, shape)
-                .border(1.dp, Pl.outline, shape)
+                .background(Pl.popover)
+                .border(1.dp, Pl.border, shape)
                 .padding(vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),

@@ -2,7 +2,6 @@ package ru.plastinka.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -49,14 +48,14 @@ import ru.plastinka.data.heatYears
 
 private val CELL = 11.dp
 private val GAP = 3.dp
-private val CORNER = 2.dp
+private val CORNER = 3.dp
 
-/** Цвета уровней 0..4: нейтральный и акцент с альфой 0,25 / 0,5 / 0,75 / 1. */
+/** Цвета уровней 0..4: нейтральный (на карточке surface2) и акцент с альфой 0,25 / 0,5 / 0,75 / 1. */
 @Composable
 private fun heatColors(): List<Color> {
     val accent = Pl.accent
     return listOf(
-        Pl.surface3,
+        Pl.surface4,
         accent.copy(alpha = 0.25f),
         accent.copy(alpha = 0.5f),
         accent.copy(alpha = 0.75f),
@@ -78,14 +77,11 @@ fun ListenHeatmapCard(days: Map<LocalDate, Long>, today: LocalDate) {
     val year = chosen?.takeIf { it in years } ?: today.year
     val grid = remember(days, year, today) { heatGrid(days, year, today) }
     val colors = heatColors()
-    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = PAGE_INSET)
             .fillMaxWidth()
-            .clip(shape)
-            .background(Pl.surface1, shape)
-            .border(1.dp, Pl.border, shape)
+            .island(Pl.surface2, Radius.card)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -100,7 +96,7 @@ fun ListenHeatmapCard(days: Map<LocalDate, Long>, today: LocalDate) {
             }
             if (years.size > 1) {
                 for (item in years) {
-                    Chip(item.toString(), selected = item == year, onClick = {
+                    Choice(item.toString(), selected = item == year, onClick = {
                         chosen = item
                         selected = null
                     })
@@ -159,7 +155,7 @@ private fun HeatMap(
     }
     val labelHeight = 14.dp
     val outline = Pl.text
-    val futureColor = Pl.surface3.copy(alpha = 0.4f)
+    val futureColor = Pl.surface4.copy(alpha = 0.4f)
     val byPlace = remember(grid) { grid.cells.associateBy { it.col * 7 + it.row } }
     Row {
         Box(Modifier.padding(top = labelHeight + 2.dp).width(24.dp).height(pitch * 7 - GAP)) {

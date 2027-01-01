@@ -1,5 +1,8 @@
 package ru.plastinka.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,15 +13,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -42,7 +41,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,7 +54,7 @@ import ru.plastinka.sync.SyncUi
 import ru.plastinka.sync.VisibleDevice
 
 // «Слушать вместе»: нижняя панель в плеере, диалог сопряжения и раздел в настройках.
-// Вид — из существующих компонентов (листы, строки настроек, «таблетки»).
+// Вид — из общих компонентов (шторка, карточки настроек, кнопки, поля).
 
 private const val EXPLAIN = "Одна музыка на двух устройствах сразу. Звук каждое устройство берёт у Яндекса само, " +
     "для связи нужна одна сеть Wi-Fi."
@@ -98,9 +96,8 @@ internal fun SyncSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 20.dp),
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PlText("Слушать вместе", PlType.title)
@@ -114,7 +111,7 @@ internal fun SyncSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                         problem,
                         PlType.secondary,
                         Pl.error,
-                        Modifier.fillMaxWidth().clip(CircleShape).background(Pl.errorSoft, CircleShape)
+                        Modifier.fillMaxWidth().island(Pl.errorSoft, Radius.control)
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
                 }
@@ -122,7 +119,7 @@ internal fun SyncSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
             }
             PlButton(
                 "Настройки",
-                kind = ButtonKind.Secondary,
+                kind = ButtonKind.OnCard,
                 fillWidth = true,
                 onClick = {
                     onDismiss()
@@ -155,7 +152,7 @@ private fun StatusLine(text: String, action: String, onAction: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         PlText(text, PlType.bodyStrong, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        PlButton(action, kind = ButtonKind.Secondary, height = 36.dp, onClick = onAction)
+        PlButton(action, kind = ButtonKind.OnCard, height = 36.dp, onClick = onAction)
     }
 }
 
@@ -199,7 +196,7 @@ private fun DeviceRow(device: VisibleDevice, enabled: Boolean, onConnect: () -> 
 /**
  * Диалог сопряжения: имя и ОС собеседника, код, кнопки. Показывается поверх любого экрана и для
  * исходящего, и для входящего подключения. Вид как у окна на ПК: карточка до 460 dp с рамкой,
- * заголовок слева и крестик справа, текст, код крупно в плашке, «таблетки» «Коды совпадают»
+ * заголовок слева и крестик справа, текст, код крупно в плашке, кнопки «Коды совпадают»
  * и «Отмена» (в ряд, а если не помещаются — друг под другом на всю ширину).
  */
 @Composable
@@ -209,7 +206,7 @@ internal fun SyncPairingDialog() {
     val request = (ui.link as? LinkState.Pairing)?.request ?: return
     // После «Коды совпадают» ждём подтверждения на втором устройстве; новый запрос — заново.
     var waiting by remember(request.code, request.peer.id) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(Radius.island)
     val cancel = { service.decide(false) }
     Dialog(
         onDismissRequest = {},
@@ -225,15 +222,19 @@ internal fun SyncPairingDialog() {
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
                 .clip(shape)
-                .background(Pl.surface2, shape)
-                .border(1.dp, Pl.outline, shape)
-                .padding(24.dp),
+                .background(Pl.popover)
+                .border(1.dp, Pl.border, shape)
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 PlText("Сопряжение", PlType.title, modifier = Modifier.weight(1f), maxLines = 1)
                 Box(
-                    Modifier.size(32.dp).clip(CircleShape).clickable(onClick = cancel),
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(Radius.control))
+                        .clickable(onClick = cancel)
+                        .semantics { contentDescription = "Закрыть" },
                     Alignment.Center,
                 ) { PlIcon(R.drawable.ic_close, 18.dp, Pl.text2) }
             }
@@ -246,37 +247,32 @@ internal fun SyncPairingDialog() {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .background(Pl.surface3, RoundedCornerShape(10.dp))
+                    .island(Pl.surface2, Radius.card)
                     .padding(vertical = 16.dp),
                 Alignment.Center,
             ) {
-                PlText(
-                    request.displayCode,
-                    PlType.display.copy(fontSize = 40.sp, lineHeight = 48.sp),
-                    Pl.text,
-                    maxLines = 1,
-                )
+                PlText(request.displayCode, PlType.code, maxLines = 1)
             }
-            DialogButtons(gap = 12.dp) {
+            EqualButtons(gap = 8.dp) {
                 if (!waiting) {
                     PlButton("Коды совпадают", onClick = {
                         waiting = true
                         service.decide(true)
                     })
                 }
-                PlButton("Отмена", kind = ButtonKind.Secondary, onClick = cancel)
+                PlButton("Отмена", kind = ButtonKind.OnCard, onClick = cancel)
             }
         }
     }
 }
 
 /**
- * Кнопки диалога одинаковой ширины на всю ширину карточки, поровну (как на ПК). Если подпись
+ * Кнопки одинаковой ширины на всю ширину карточки, поровну (как на ПК). Если подпись
  * какой-то кнопки не помещается в свою долю (узкий экран, крупный шрифт), кнопки встают друг под
  * другом, каждая во всю ширину. Одна кнопка — во всю ширину.
  */
 @Composable
-private fun DialogButtons(gap: Dp, content: @Composable () -> Unit) {
+internal fun EqualButtons(gap: Dp, content: @Composable () -> Unit) {
     Layout(content) { measurables, constraints ->
         val count = measurables.size
         val width = constraints.maxWidth
@@ -312,35 +308,30 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
     val service = rememberSyncService()
     val ui by service.ui.collectAsStateWithLifecycle()
     SettingsPageScaffold("Слушать вместе", onBack) {
-        GroupCard {
-            ToggleRow(
+        SettingCards {
+            ToggleCard(
                 title = "Слушать вместе",
-                subtitle = "Выключено по умолчанию",
+                hint = "$EXPLAIN Выключено по умолчанию.",
                 checked = Prefs.syncEnabled,
                 onChange = Prefs::changeSyncEnabled,
                 icon = R.drawable.ic_devices,
             )
         }
-        SettingsNote(EXPLAIN)
-        Spacer(Modifier.height(8.dp))
         SectionTitle("Это устройство")
-        Spacer(Modifier.height(10.dp))
-        GroupCard {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PlText("Имя", PlType.secondaryStrong)
+        SettingCards {
+            SettingCard {
+                SettingHead("Имя", "Так это устройство видят другие.")
+                Spacer(Modifier.height(12.dp))
                 NameField()
-                PlText("Так это устройство видят другие.", PlType.caption, Pl.text3)
             }
-            Column(
-                Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PlText("Задержка звука на этом устройстве", PlType.secondaryStrong)
+            SettingCard {
+                SettingHead(
+                    "Задержка звука на этом устройстве",
+                    "Для Bluetooth-наушников: от −500 до +500 мс. Если звук опережает или отстаёт, подвиньте.",
+                )
+                Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    PlButton("−10", kind = ButtonKind.Secondary, height = 36.dp, onClick = {
+                    PlButton("−10", kind = ButtonKind.OnCard, height = 40.dp, onClick = {
                         Prefs.changeSyncDelay(Prefs.syncDelayMs - 10)
                     })
                     PlText(
@@ -349,71 +340,60 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center,
                     )
-                    PlButton("+10", kind = ButtonKind.Secondary, height = 36.dp, onClick = {
+                    PlButton("+10", kind = ButtonKind.OnCard, height = 40.dp, onClick = {
                         Prefs.changeSyncDelay(Prefs.syncDelayMs + 10)
                     })
                 }
-                PlText(
-                    "Для Bluetooth-наушников: от −500 до +500 мс. Если звук опережает или отстаёт, подвиньте.",
-                    PlType.caption,
-                    Pl.text3,
-                )
             }
         }
         if (Prefs.syncEnabled) {
-            Spacer(Modifier.height(22.dp))
             SectionTitle("Сопряжённые устройства")
-            Spacer(Modifier.height(10.dp))
-            GroupCard {
+            SettingCards {
                 if (ui.paired.isEmpty()) {
-                    PlText(
-                        "Пока нет. При первой связи на обоих устройствах показывается одинаковый код.",
-                        PlType.secondary,
-                        Pl.text3,
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    )
+                    SettingCard {
+                        PlText(
+                            "Пока нет. При первой связи на обоих устройствах показывается одинаковый код.",
+                            PlType.secondary,
+                            Pl.text2,
+                        )
+                    }
                 }
-                for (device in ui.paired) PairedRow(device) { service.forget(device.id) }
+                for (device in ui.paired) PairedCard(device) { service.forget(device.id) }
             }
             ui.storageWarning?.let { SettingsNote(it) }
-            Spacer(Modifier.height(22.dp))
             SectionTitle("Подключение по адресу")
-            Spacer(Modifier.height(10.dp))
-            GroupCard {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PlText("Адреса этого устройства", PlType.secondaryStrong)
-                    PlText(
+            SettingCards {
+                SettingCard {
+                    SettingHead(
+                        "Адреса этого устройства",
                         ui.addresses.joinToString("\n").ifEmpty { "Нет подключения к сети" },
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    AddressConnect(service, ui)
+                    Spacer(Modifier.height(12.dp))
+                    PlText(
+                        "Если устройства не видят друг друга, введите адрес вручную как 192.168.1.5:47800. " +
+                            "На компьютере проверьте, что брандмауэр пропускает Plastinka.",
                         PlType.secondary,
                         Pl.text2,
                     )
-                    AddressConnect(service, ui)
                 }
             }
-            SettingsNote(
-                "Если устройства не видят друг друга, введите адрес вручную как 192.168.1.5:47800. " +
-                    "На компьютере проверьте, что брандмауэр пропускает Plastinka.",
-            )
             ui.problem?.let { SettingsNote(it) }
         }
     }
 }
 
 @Composable
-private fun PairedRow(device: PairedDevice, onForget: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(device.name.ifEmpty { "Устройство" }, PlType.bodyStrong, maxLines = 1)
-            PlText(osTitle(device.os), PlType.caption, Pl.text3)
+private fun PairedCard(device: PairedDevice, onForget: () -> Unit) {
+    SettingCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SettingHead(device.name.ifEmpty { "Устройство" }, osTitle(device.os))
+            }
+            Spacer(Modifier.width(12.dp))
+            PlButton("Забыть", kind = ButtonKind.Danger, height = 36.dp, onClick = onForget)
         }
-        Spacer(Modifier.width(12.dp))
-        PlButton("Забыть", kind = ButtonKind.Danger, height = 36.dp, onClick = onForget)
     }
 }
 
@@ -425,7 +405,14 @@ private fun AddressConnect(service: SyncService, ui: SyncUi) {
         focus.clearFocus()
         service.connectAddress(text)
     }
-    TextBox(text, { text = it }, "192.168.1.5:47800", KeyboardActions(onDone = { connect() }))
+    PlField(
+        value = text,
+        onValueChange = { text = it.take(FIELD_LIMIT) },
+        placeholder = "192.168.1.5:47800",
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { connect() }),
+    )
+    Spacer(Modifier.height(8.dp))
     PlButton(
         "Подключить",
         fillWidth = true,
@@ -438,11 +425,10 @@ private fun AddressConnect(service: SyncService, ui: SyncUi) {
 private fun NameField() {
     val focus = LocalFocusManager.current
     var text by remember { mutableStateOf(Prefs.syncDeviceName) }
-    TextBox(
-        text,
-        { text = it },
-        android.os.Build.MODEL.orEmpty(),
-        KeyboardActions(onDone = { focus.clearFocus() }),
+    PlField(
+        value = text,
+        onValueChange = { text = it.take(FIELD_LIMIT) },
+        placeholder = android.os.Build.MODEL.orEmpty(),
         modifier = Modifier.onFocusChanged { state ->
             // Имя сохраняется, когда поле теряет фокус; пустое возвращает имя по умолчанию.
             if (!state.isFocused && text != Prefs.syncDeviceName) {
@@ -450,41 +436,10 @@ private fun NameField() {
                 text = Prefs.syncDeviceName
             }
         },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
     )
 }
 
-/** Однострочное поле в стиле поля формата из «Плагинов». */
-@Composable
-private fun TextBox(
-    value: String,
-    onChange: (String) -> Unit,
-    hint: String,
-    actions: KeyboardActions,
-    modifier: Modifier = Modifier,
-) {
-    BasicTextField(
-        value = value,
-        onValueChange = { onChange(it.take(64)) },
-        singleLine = true,
-        textStyle = PlType.body.copy(color = Pl.text),
-        cursorBrush = SolidColor(Pl.accent),
-        keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-        keyboardActions = actions,
-        modifier = modifier.fillMaxWidth(),
-        decorationBox = { inner ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(CircleShape)
-                    .background(Pl.surface2, CircleShape)
-                    .border(1.dp, Pl.outline, CircleShape)
-                    .padding(horizontal = 18.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                if (value.isEmpty()) PlText(hint, PlType.body, Pl.text3)
-                inner()
-            }
-        },
-    )
-}
+/** Предел длины имени и адреса. */
+private const val FIELD_LIMIT = 64
