@@ -198,7 +198,7 @@ const BADGE_FRAME: f32 = 6.0 * 2.0 + 2.0;
 const CONTROLS_COMPACT: f32 = 290.0;
 /// Кнопки в середине плеера: сторона обычной и кнопки воспроизведения.
 const CONTROL: f32 = 34.0;
-const PLAY: f32 = 44.0;
+const PLAY: f32 = 42.0;
 /// До какой доли уменьшается уходящий значок «играть» или «пауза».
 const PLAY_GLYPH_MIN: f32 = 0.6;
 /// Промежуток между ними, обычный и в узком окне.
@@ -223,16 +223,16 @@ const SOUND_PANEL_HEIGHT: f32 = 420.0;
 const SOUND_PANEL_MARGIN: f32 = 16.0;
 const SOUND_PANEL_GAP: f32 = 10.0;
 /// Высота плеера вместе с промежутками над островом и под ним.
-const PLAYER_HEIGHT: f32 = 84.0 + 2.0 * PAGE_GAP;
+const PLAYER_HEIGHT: f32 = 86.0 + 2.0 * PAGE_GAP;
 /// Поле внутри острова плеера и правый отступ содержимого от края окна.
 const PLAYER_PAD: f32 = 12.0;
 const PLAYER_SIDE: f32 = PAGE_GAP + PLAYER_PAD;
 /// Зазор между кнопками и полосой дорожки: взятая в руки она толще в три раза и
 /// не должна касаться паузы.
-const SEEK_GAP: f32 = 4.0;
+const SEEK_GAP: f32 = 7.0;
 /// Обложка в плеере и её скругление. Поле вокруг неё — [`PLAYER_PAD`] со всех
 /// сторон.
-const PLAYER_COVER: f32 = 60.0;
+const PLAYER_COVER: f32 = 62.0;
 const PLAYER_COVER_RADIUS: f32 = 8.0;
 /// Насколько бледнеют название и кнопки, пока тянут дорожку.
 const SEEK_FADE: f32 = 0.75;

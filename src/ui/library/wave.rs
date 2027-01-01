@@ -52,7 +52,7 @@ const COVER_RADIUS: f32 = widgets::RADIUS_L;
 /// Доля высоты страницы под обложку и место под остальное: ряд с источником,
 /// название, кнопки и подпись «Далее».
 const COVER_SHARE: f32 = 0.43;
-const AROUND_COVER: f32 = 230.0;
+const AROUND_COVER: f32 = 256.0;
 /// Насколько обложка меньше на паузе.
 const COVER_REST: f32 = 0.06;
 /// Подпись выхода из «Моей волны по треку».
@@ -1560,8 +1560,8 @@ impl Library {
             .into()
         };
         let liked = self.liked.contains(&original.id);
-        // Порядок, как в плеере снизу: «Не нравится», назад, пауза, вперёд,
-        // повтор, «Нравится»; вне волны ещё и перемешивание.
+        // Тот же ряд, что в плеере снизу: по три кнопки с каждой стороны, и
+        // пауза ровно под серединой обложки.
         let side_of_button = if narrow { 38.0 } else { 44.0 };
         let control = |name: Icon, active: bool, on_press: Option<App>| {
             widgets::icon_button_sized(name, side_of_button, 20.0, active, on_press)
@@ -1579,11 +1579,17 @@ impl Library {
                     Some(Lib(Message::ToggleShuffle)),
                 ))
         } else {
-            buttons.push(widgets::with_tooltip(
-                control(Icon::Dislike, false, Some(Lib(Message::Wave(Msg::Dislike)))),
-                "Не нравится: пропустить трек",
-                iced::widget::tooltip::Position::Top,
-            ))
+            buttons
+                .push(widgets::with_tooltip(
+                    control(Icon::Dislike, false, Some(Lib(Message::Wave(Msg::Dislike)))),
+                    "Не нравится: пропустить трек",
+                    iced::widget::tooltip::Position::Top,
+                ))
+                .push(widgets::with_tooltip(
+                    control(Icon::Shuffle, false, None),
+                    "В «Моей волне» перемешивания нет",
+                    iced::widget::tooltip::Position::Top,
+                ))
         };
         let repeat_one = if foreign {
             self.repeat_one()
@@ -1652,14 +1658,17 @@ impl Library {
             ),
         ]);
 
-        // Внизу одной строкой: качество потока и что дальше.
-        let mut foot = row![].spacing(10).align_y(Alignment::Center);
-        if let Some(info) = self.player.stream {
-            foot = foot.push(quality_badge(info, true));
-        }
-        if !foreign && self.wave.waiting {
-            foot = foot.push(widgets::waiting("Загружаем волну…".to_owned(), turn));
-        } else if !foreign {
+        // Качество потока — своей строкой под паузой, в волне и вне её на одном
+        // месте. Строка стоит, даже пока качества не знаем: ничего не прыгает.
+        let quality =
+            container(row![].push(self.player.stream.map(|info| quality_badge(info, true))))
+                .center_y(20);
+        // Ниже — что дальше.
+        let next: Option<Element<'a, App>> = if foreign {
+            None
+        } else if self.wave.waiting {
+            Some(widgets::waiting("Загружаем волну…".to_owned(), turn))
+        } else {
             let text = match queue.tracks.get(queue.current + 1) {
                 Some(next) => {
                     let next = self.shown(next);
@@ -1668,12 +1677,13 @@ impl Library {
                 None if self.wave.blocked => "Далее: пока неизвестно".to_owned(),
                 None => "Далее: загружаем…".to_owned(),
             };
-            foot = foot.push(theme::line(text, Style::Secondary, theme::text_secondary()));
-        }
-        let foot = container(foot)
-            .height(20)
-            .center_y(20)
-            .max_width(text_width);
+            Some(theme::line(text, Style::Secondary, theme::text_secondary()).into())
+        };
+        let next = next.map(|next| container(next).center_y(20).max_width(text_width));
+        let foot = column![quality]
+            .push(next)
+            .spacing(6)
+            .align_x(Alignment::Center);
         // Длинное название прокручивается, как в плеере снизу.
         let title = container(
             marquee(
