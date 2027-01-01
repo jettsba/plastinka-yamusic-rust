@@ -16,6 +16,7 @@ pub mod media_controls;
 pub mod net;
 pub mod player;
 pub mod plugins;
+pub mod region;
 pub mod relink;
 pub mod storage;
 pub mod sync;

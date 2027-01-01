@@ -157,6 +157,11 @@ impl Library {
         self.plugins.fckcensor.then_some(&self.censor)
     }
 
+    /// Добавлять ли в каталог скрытое по региону аккаунта.
+    pub(super) fn region_on(&self) -> bool {
+        self.plugins.fckcensor && self.plugins.region_search
+    }
+
     /// Трек, как его показывать: с подменой FckCensor, если она есть.
     pub(super) fn shown<'a>(&'a self, track: &'a Track) -> &'a Track {
         if self.plugins.fckcensor {
@@ -1040,6 +1045,16 @@ impl Library {
                 switch(
                     settings.explicit_search,
                     change(settings, |s, on| s.explicit_search = on),
+                ),
+            ));
+            rows = rows.push(sub_row(
+                "Показывать скрытое в регионе",
+                "Поиск и страницы исполнителей дополняются запросом без входа: \
+                 так видно то, что Яндекс прячет по региону аккаунта"
+                    .to_owned(),
+                switch(
+                    settings.region_search,
+                    change(settings, |s, on| s.region_search = on),
                 ),
             ));
             let count = self.censor.replacements.tracks.len();

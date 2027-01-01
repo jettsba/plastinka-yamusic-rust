@@ -39,7 +39,11 @@ impl Library {
         if track.available {
             return None;
         }
-        let copy = self.relinks.copy_of(&track.id)?;
+        // Сам трек вместо себя — не копия.
+        let copy = self
+            .relinks
+            .copy_of(&track.id)
+            .filter(|copy| copy.id != track.id)?;
         let Decision::Play(Sound::Track(id)) = self.decide(track) else {
             return None;
         };
@@ -126,7 +130,7 @@ impl Library {
                 let (http, token) = (http.clone(), self.token.access_token.clone());
                 let id = original.id.clone();
                 tasks.push(Task::perform(
-                    async move { relink::find_copy(&http, &token, &original).await },
+                    async move { relink::resolve(&http, &token, &original).await },
                     move |lookup| {
                         Message::Plugin(plugins::Msg::RelinkFound {
                             track: id.clone(),
