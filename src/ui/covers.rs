@@ -19,6 +19,7 @@ use reqwest::Url;
 
 use super::{Message, anim};
 use crate::net::NetError;
+use crate::plugins::fckcensor::COVERS;
 use iced::time::Instant;
 
 /// Размер, который подставляется в шаблон адреса вместо `%%`: для строк
@@ -465,6 +466,15 @@ fn prepare_big(bytes: Vec<u8>) -> Option<Big> {
 
 /// Адрес картинки размера `size` из шаблона, только на разрешённых хостах.
 pub(crate) fn cover_url(template: &str, size: &str) -> Option<Url> {
+    // Обложки самого списка FckCensor: один размер, адрес без шаблона.
+    if template.starts_with(COVERS) {
+        let url = Url::parse(&format!("https://{template}")).ok()?;
+        return url
+            .as_str()
+            .strip_prefix("https://")
+            .is_some_and(|rest| rest.starts_with(COVERS))
+            .then_some(url);
+    }
     if !template.contains("%%") {
         return None;
     }
@@ -851,6 +861,11 @@ mod tests {
 
     #[test]
     fn cover_url_is_built_only_for_yandex_hosts() {
+        let listed = "raw.githubusercontent.com/fcensor-data/x/covers/1.jpg";
+        assert_eq!(
+            cover_url(listed, SIZE).unwrap().as_str(),
+            format!("https://{listed}")
+        );
         let url = cover_url("avatars.yandex.net/get-music-content/38044/abc/%%", SIZE).unwrap();
         assert_eq!(
             url.as_str(),
@@ -867,6 +882,8 @@ mod tests {
         );
         for bad in [
             "avatars.example/abc/%%",
+            "raw.githubusercontent.com/evil/x.jpg",
+            "raw.githubusercontent.com/fcensor-data/../evil/x.jpg",
             "avatars.yandex.net.evil.example/%%",
             "user@avatars.yandex.net/%%",
             "avatars.yandex.net/no-size",

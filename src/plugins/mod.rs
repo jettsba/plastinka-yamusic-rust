@@ -3,7 +3,7 @@
 //! остальные выключены и включаются в «Настройки → Плагины».
 //!
 //! - [`fckcensor`] — названия, обложки и исполнители без цензуры из списка
-//!   `Hazzz895/FckCensorData`; звук — из списка, explicit-версия с Яндекса
+//!   `fcensor-data/FkCensorData`; звук — из списка, explicit-версия с Яндекса
 //!   или свой файл.
 //! - [`slopless`] — метки ИИ-исполнителей и треков по API slopless.art,
 //!   автопропуск.
@@ -17,6 +17,7 @@ pub mod copy_name;
 pub mod fckcensor;
 pub mod listen_heatmap;
 pub mod listen_time;
+pub mod restored;
 pub mod slopless;
 pub mod vibe;
 

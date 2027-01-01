@@ -26,6 +26,7 @@ use super::{App, Effect, Lib, Library, Message, PluginMsg, Section, WaveMsg, dow
 use crate::api::{self, Added, PlaylistCard, Track, TrackDetails};
 use crate::lyrics::{LyricsError, Outcome};
 use crate::plugins::copy_name;
+use crate::plugins::restored::own_track;
 use crate::texts::{plural, sentence};
 use crate::ui::covers::{Art, Covers, Grade};
 use crate::ui::icons::{Icon, icon, spinner};
@@ -892,6 +893,10 @@ impl Library {
     /// аккаунт — по явному нажатию пользователя.
     pub(super) fn menu_dislike(&mut self, track: Track) -> (Task<Message>, Option<Effect>) {
         let id = base_id(&track).to_owned();
+        if own_track(&id) {
+            let toast = Effect::Toast(sentence("этого трека нет в Яндекс Музыке"));
+            return (Task::none(), Some(toast));
+        }
         let Some(http) = self.http.clone() else {
             let toast = Effect::Toast(sentence("не удалось подготовить сетевое соединение"));
             return (Task::none(), Some(toast));

@@ -75,6 +75,7 @@ use crate::player::eq::{EqSettings, EqState};
 use crate::player::{self as audio, Command, PlayError, Sound};
 use crate::plugins::PluginSettings;
 use crate::plugins::fckcensor::{Censor, Decision};
+use crate::plugins::restored::own_track;
 use crate::plugins::slopless::Slop;
 use crate::relink::Relinks;
 use crate::storage::token::StoredToken;
@@ -1727,6 +1728,12 @@ impl Library {
         if self.like_busy.contains(&track.id) {
             return (Task::none(), None);
         }
+        if own_track(&track.id) {
+            let toast = Effect::Toast(sentence(
+                "этого трека нет в Яндекс Музыке: поставить «Нравится» нельзя",
+            ));
+            return (Task::none(), Some(toast));
+        }
         let Some(http) = self.http.clone() else {
             let toast = Effect::Toast(sentence("не удалось подготовить сетевое соединение"));
             return (Task::none(), Some(toast));
@@ -1858,7 +1865,8 @@ impl Library {
     /// Отправка в фоне; ошибки молча (строка в stderr), игре не мешают.
     fn send_play_report(&mut self, report: api::PlayReport) {
         // Ответ Яндексу о прослушивании шлёт только ведущий.
-        if self.together_follower() {
+        // Про трек из списка FckCensor ему сообщать нечего: он его не знает.
+        if self.together_follower() || own_track(&report.track_id) {
             return;
         }
         let Some(http) = self.http.clone() else {
