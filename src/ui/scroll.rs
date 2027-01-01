@@ -9,6 +9,8 @@
 //! - [`smooth`] делает то же самое для любого `scrollable`, но сам, без
 //!   сообщений приложению: колесо копится в остатке пути, а `scrollable`
 //!   получает его кусками на каждом кадре;
+//! - [`touchpad`] переводит прокрутку тачпада из физических пикселей в
+//!   логические: сам iced этого не делает;
 //! - [`rail`] рисует свою полосу с ручкой не короче [`THUMB_MIN`]: её можно
 //!   тянуть мышью, щелчок мимо ручки переносит её под курсор.
 
@@ -156,6 +158,159 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Wheel<'_, Message> {
             shell.capture_event();
             return;
         }
+        if let Some(child) = tree.children.first_mut() {
+            self.content.as_widget_mut().update(
+                child, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        if let Some(child) = tree.children.first() {
+            self.content
+                .as_widget()
+                .draw(child, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        tree.children
+            .first()
+            .map_or(mouse::Interaction::None, |child| {
+                self.content
+                    .as_widget()
+                    .mouse_interaction(child, layout, cursor, viewport, renderer)
+            })
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        if let Some(child) = tree.children.first_mut() {
+            self.content
+                .as_widget_mut()
+                .operate(child, layout, renderer, operation);
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        let child = tree.children.first_mut()?;
+        self.content
+            .as_widget_mut()
+            .overlay(child, layout, renderer, viewport, translation)
+    }
+}
+
+// ---------------------------------------------------------------- тачпад
+
+/// Прокрутка тачпадом над `content` в логических пикселях. winit отдаёт её в
+/// физических, а iced 0.14 сдвигает список на столько же логических: на экране
+/// с масштабом 2 (Retina) он едет вдвое быстрее пальцев. `scale` — полный
+/// масштаб окна: системный, умноженный на масштаб из настроек. Ставится один
+/// раз, в корне окна: [`smooth`] внутри шлёт уже логические пиксели.
+pub fn touchpad<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    scale: f32,
+) -> Element<'a, Message> {
+    Element::new(Touchpad {
+        content: content.into(),
+        scale,
+    })
+}
+
+struct Touchpad<'a, Message> {
+    content: Element<'a, Message>,
+    scale: f32,
+}
+
+/// Прокрутка тачпадом, пересчитанная в логические пиксели. `None` — событие
+/// другое (в том числе щелчок колеса) или масштаб негодный: менять нечего.
+fn to_logical(event: &Event, scale: f32) -> Option<Event> {
+    let Event::Mouse(mouse::Event::WheelScrolled {
+        delta: mouse::ScrollDelta::Pixels { x, y },
+    }) = event
+    else {
+        return None;
+    };
+    (scale.is_finite() && scale > 0.0).then(|| {
+        Event::Mouse(mouse::Event::WheelScrolled {
+            delta: mouse::ScrollDelta::Pixels {
+                x: x / scale,
+                y: y / scale,
+            },
+        })
+    })
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for Touchpad<'_, Message> {
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        match tree.children.first_mut() {
+            Some(child) => self.content.as_widget_mut().layout(child, renderer, limits),
+            None => layout::Node::new(Size::ZERO),
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let logical = to_logical(event, self.scale);
+        let event = logical.as_ref().unwrap_or(event);
         if let Some(child) = tree.children.first_mut() {
             self.content.as_widget_mut().update(
                 child, event, layout, cursor, renderer, clipboard, shell, viewport,
@@ -842,6 +997,22 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Rail<'_, Message> {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn touchpad_scroll_is_converted_to_logical_pixels() {
+        let wheel = |delta| Event::Mouse(mouse::Event::WheelScrolled { delta });
+        let pixels = wheel(mouse::ScrollDelta::Pixels { x: 10.0, y: -60.0 });
+        assert_eq!(
+            to_logical(&pixels, 2.0),
+            Some(wheel(mouse::ScrollDelta::Pixels { x: 5.0, y: -30.0 }))
+        );
+        assert_eq!(to_logical(&pixels, 1.0), Some(pixels.clone()));
+        assert_eq!(to_logical(&pixels, 0.0), None);
+        assert_eq!(to_logical(&pixels, f32::NAN), None);
+        // Щелчки колеса — не пиксели.
+        let lines = wheel(mouse::ScrollDelta::Lines { x: 0.0, y: 1.0 });
+        assert_eq!(to_logical(&lines, 2.0), None);
+    }
 
     #[test]
     fn glide_eases_to_the_target() {
