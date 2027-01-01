@@ -52,16 +52,8 @@ data class Hsv(val h: Float, val s: Float, val v: Float) {
     }
 }
 
-/** Работа со своим акцентом: запись `#RRGGBB` и защита от слишком тёмного цвета. */
+/** Работа со своим цветом: запись `#RRGGBB` и приглушённый фон. */
 object ColorMath {
-
-    /**
-     * Нижняя граница яркости (по формуле luma, как в `onColorFor`) для своего
-     * акцента. Готовые акценты — от 0,43. На десктопе своего цвета никто не
-     * ограничивает, но на телефоне акцент ещё и цвет текста выбранного трека,
-     * поэтому тёмный цвет осветляем к белому до этой границы.
-     */
-    private const val MIN_LUMA = 0.35f
 
     /** Разбор `#RRGGBB` (регистр и пробелы по краям не важны, `#` обязателен). */
     fun parseHex(text: String): Int? {
@@ -84,21 +76,4 @@ object ColorMath {
     /** Запись цвета `#RRGGBB` прописными. */
     fun formatHex(rgb: Int): String = "#%06X".format(rgb and 0xFFFFFF)
 
-    private fun luma(rgb: Int): Float =
-        0.299f * (rgb shr 16 and 0xFF) / 255f +
-            0.587f * (rgb shr 8 and 0xFF) / 255f +
-            0.114f * (rgb and 0xFF) / 255f
-
-    /** Цвет, видимый на чёрном: слишком тёмный осветляется (оттенок сохраняется), остальные без изменений. */
-    fun readable(rgb: Int): Int {
-        val clean = rgb and 0xFFFFFF
-        val luma = luma(clean)
-        if (luma >= MIN_LUMA) return clean
-        val t = (MIN_LUMA - luma) / (1f - luma)
-        fun mix(shift: Int): Int {
-            val c = (clean shr shift and 0xFF)
-            return (c + Math.round((255 - c) * t)).coerceIn(0, 255)
-        }
-        return (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
-    }
 }

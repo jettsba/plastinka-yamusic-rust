@@ -136,7 +136,7 @@ fun WhatsNewDialog(release: Changelog.Release, onDismiss: () -> Unit) {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp),
             )
-            Pill("Понятно", Modifier.padding(horizontal = 24.dp), fillWidth = true, onClick = close)
+            PlButton("Понятно", Modifier.padding(horizontal = 24.dp), fillWidth = true, onClick = close)
         }
     }
 }

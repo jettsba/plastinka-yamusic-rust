@@ -130,7 +130,7 @@ private fun SettingsMain(
                     }
                 }
                 Spacer(Modifier.width(14.dp))
-                Pill("Выйти", kind = PillKind.Danger, height = 36.dp, onClick = { confirmLogout = true })
+                PlButton("Выйти", kind = ButtonKind.Danger, height = 36.dp, onClick = { confirmLogout = true })
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -181,10 +181,10 @@ private fun SettingsMain(
             }
         }
         Spacer(Modifier.height(16.dp))
-        Pill(
+        PlButton(
             "Сбросить всё",
             Modifier.padding(horizontal = 16.dp),
-            kind = PillKind.Danger,
+            kind = ButtonKind.Danger,
             fillWidth = true,
             onClick = { confirmReset = true },
         )
@@ -363,10 +363,10 @@ private fun AboutScreen(onBack: () -> Unit) {
                     )
                 }
             }
-            Pill(
+            PlButton(
                 "Скопировать",
                 Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                kind = PillKind.Tonal,
+                kind = ButtonKind.Secondary,
                 fillWidth = true,
                 onClick = {
                     scope.launch {

@@ -71,17 +71,17 @@ fun ArtistTracksScreen(
                         if (tracks.isNotEmpty()) {
                             Spacer(Modifier.height(18.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Pill(
+                                PlButton(
                                     "Слушать",
                                     Modifier.weight(1f),
                                     fillWidth = true,
                                     icon = R.drawable.ic_play_filled,
                                     onClick = { player?.playList(tracks, name, source) },
                                 )
-                                Pill(
+                                PlButton(
                                     "Перемешать",
                                     Modifier.weight(1f),
-                                    kind = PillKind.Outline,
+                                    kind = ButtonKind.Secondary,
                                     fillWidth = true,
                                     icon = R.drawable.ic_shuffle,
                                     onClick = { player?.playList(tracks, name, source, shuffle = true) },

@@ -189,7 +189,7 @@ private fun LoginBody(login: LoginUi, onLogin: () -> Unit, onRetrySave: () -> Un
                 Spacer(Modifier.height(8.dp))
                 PlText(login.error.orEmpty(), PlType.secondary, Pl.text2, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(24.dp))
-                Pill("Повторить", height = 52.dp, fillWidth = true, onClick = onRetrySave)
+                PlButton("Повторить", height = 52.dp, fillWidth = true, onClick = onRetrySave)
                 return
             }
             PlText(
@@ -203,9 +203,9 @@ private fun LoginBody(login: LoginUi, onLogin: () -> Unit, onRetrySave: () -> Un
                 PlText(it, PlType.secondary, Pl.error, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(24.dp))
-            Pill(
+            PlButton(
                 if (login.error != null) "Получить новый код" else "Войти по коду устройства",
-                kind = if (login.error != null) PillKind.Outline else PillKind.Primary,
+                kind = if (login.error != null) ButtonKind.Secondary else ButtonKind.Primary,
                 height = 52.dp,
                 fillWidth = true,
                 onClick = onLogin,
@@ -225,7 +225,7 @@ private fun LoginBody(login: LoginUi, onLogin: () -> Unit, onRetrySave: () -> Un
             if (code == null) {
                 // Состояние без кода не должно возникать; даём выйти из тупика.
                 Spacer(Modifier.height(24.dp))
-                Pill("Получить новый код", kind = PillKind.Outline, height = 52.dp, fillWidth = true, onClick = onLogin)
+                PlButton("Получить новый код", kind = ButtonKind.Secondary, height = 52.dp, fillWidth = true, onClick = onLogin)
                 return
             }
             val host = code.verificationUrl.removePrefix("https://").removePrefix("http://")
@@ -238,7 +238,7 @@ private fun LoginBody(login: LoginUi, onLogin: () -> Unit, onRetrySave: () -> Un
             Spacer(Modifier.height(24.dp))
             CodeCard(code.userCode, code.expiresInSeconds)
             Spacer(Modifier.height(20.dp))
-            Pill(
+            PlButton(
                 "Открыть страницу",
                 height = 52.dp,
                 icon = R.drawable.ic_external_link,
@@ -251,9 +251,9 @@ private fun LoginBody(login: LoginUi, onLogin: () -> Unit, onRetrySave: () -> Un
             if (login.error != null) {
                 PlText(login.error, PlType.secondary, Pl.error, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
-                Pill(
+                PlButton(
                     "Получить новый код",
-                    kind = PillKind.Outline,
+                    kind = ButtonKind.Secondary,
                     height = 52.dp,
                     fillWidth = true,
                     onClick = onLogin,
@@ -326,9 +326,9 @@ private fun CopyCodeButton(userCode: String) {
             copied = false
         }
     }
-    Pill(
+    PlButton(
         if (copied) "Скопировано" else "Скопировать код",
-        kind = PillKind.Outline,
+        kind = ButtonKind.Secondary,
         height = 52.dp,
         icon = if (copied) R.drawable.ic_check else R.drawable.ic_copy,
         fillWidth = true,
@@ -375,11 +375,11 @@ fun SubscriptionErrorScreen(error: String, onRetry: () -> Unit, onLogout: () -> 
             Spacer(Modifier.height(12.dp))
             PlText(error, PlType.body, Pl.error, textAlign = TextAlign.Center)
             Spacer(Modifier.height(24.dp))
-            Pill("Повторить", height = 52.dp, icon = R.drawable.ic_retry, fillWidth = true, onClick = onRetry)
+            PlButton("Повторить", height = 52.dp, icon = R.drawable.ic_retry, fillWidth = true, onClick = onRetry)
             Spacer(Modifier.height(10.dp))
-            Pill(
+            PlButton(
                 "Выйти",
-                kind = PillKind.Ghost,
+                kind = ButtonKind.Ghost,
                 ghostColor = Pl.error,
                 height = 52.dp,
                 icon = R.drawable.ic_logout,
@@ -445,7 +445,7 @@ fun SubscriptionRequiredScreen(
                 }
             }
             Spacer(Modifier.height(24.dp))
-            Pill(
+            PlButton(
                 if (checking) "Проверяем…" else "Проверить снова",
                 height = 52.dp,
                 icon = R.drawable.ic_retry,
@@ -454,18 +454,18 @@ fun SubscriptionRequiredScreen(
                 onClick = onRecheck,
             )
             Spacer(Modifier.height(10.dp))
-            Pill(
+            PlButton(
                 "Оформить подписку",
-                kind = PillKind.Outline,
+                kind = ButtonKind.Secondary,
                 height = 52.dp,
                 icon = R.drawable.ic_external_link,
                 fillWidth = true,
                 onClick = { openUrl(context, "https://plus.yandex.ru") },
             )
             Spacer(Modifier.height(10.dp))
-            Pill(
+            PlButton(
                 "Выйти",
-                kind = PillKind.Ghost,
+                kind = ButtonKind.Ghost,
                 ghostColor = Pl.error,
                 height = 52.dp,
                 icon = R.drawable.ic_logout,

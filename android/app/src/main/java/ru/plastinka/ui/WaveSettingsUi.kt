@@ -148,9 +148,9 @@ private fun WaveSettingsSheet(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 PlText("Моя волна", PlType.title, modifier = Modifier.weight(1f))
                 // Один сброс на все настройки: обычная «Моя волна».
-                Pill(
+                PlButton(
                     "Сбросить",
-                    kind = PillKind.Tonal,
+                    kind = ButtonKind.Secondary,
                     height = 36.dp,
                     icon = R.drawable.ic_retry,
                     enabled = !settings.isDefault,
@@ -188,7 +188,7 @@ private fun WaveOptionChip(title: String, selected: Boolean, onClick: () -> Unit
         Modifier
             .height(36.dp)
             .clip(CircleShape)
-            .background(if (selected) Pl.accent else Pl.surface3, CircleShape)
+            .background(if (selected) Pl.accentFill else Pl.surface3, CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,

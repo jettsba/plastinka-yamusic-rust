@@ -118,12 +118,12 @@ fun ArtistScreen(
                         }
                         if (popular.isNotEmpty()) {
                             item {
-                                SectionHeader("Популярные треки", bottom = 4.dp, link = "Все треки", onAll = onOpenAllTracks)
+                                SectionHeader("Популярные треки", "Все треки", Modifier.padding(top = 18.dp, bottom = 4.dp), onOpenAllTracks)
                             }
                             trackItems(popular, playing, player, model, shownName, source, shown = POPULAR_SHOWN)
                         }
                         if (albums.isNotEmpty()) {
-                            item { SectionHeader("Альбомы") }
+                            item { SectionHeader("Альбомы", modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)) }
                             item {
                                 LazyRow(
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp),
@@ -148,11 +148,6 @@ fun ArtistScreen(
             }
         }
     }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    PlText(text, PlType.title, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp))
 }
 
 /**

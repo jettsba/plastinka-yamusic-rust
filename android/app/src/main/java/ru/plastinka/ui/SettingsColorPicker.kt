@@ -50,9 +50,9 @@ fun AccentPickerDialog(initial: Int, onDismiss: () -> Unit, onDone: (Int) -> Uni
     var text by remember { mutableStateOf(ColorMath.formatHex(initial)) }
 
     val raw = hsv.toRgb()
-    // Цвет сохраняется как выбран; в интерфейсе он осветляется на тёмном фоне и затемняется на светлом.
+    // Цвет сохраняется как выбран; в интерфейсе он осветляется на тёмном фоне и затемняется на светлом (`mark`).
     val scheme = LocalPl.current
-    val shown = resolveFor(raw, scheme.bgRgb, scheme.tone)
+    val shown = AccentShades.of(raw, scheme.palette).mark
     val parsed = ColorMath.parseHex(text)
     val invalid = parsed == null
 

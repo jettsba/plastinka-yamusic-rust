@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,31 +32,60 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import ru.plastinka.R
 
 // Общие элементы экранов настроек: на них опираются все подэкраны.
 
-/** Карточка-группа: surface1, радиус 20, рамка border, поля 16 по бокам. */
+/** Карточка-группа строк: surface2, радиус 12, без рамки. */
 @Composable
 fun GroupCard(content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = PAGE_INSET)
             .fillMaxWidth()
-            .clip(shape)
-            .background(Pl.surface1, shape)
-            .border(1.dp, Pl.border, shape)
+            .island(Pl.surface2, Radius.card)
             .padding(vertical = 4.dp),
         content = content,
     )
 }
 
+/** Колонка карточек настроек с зазором 8 dp. */
+@Composable
+fun SettingCards(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
+}
+
+/** Карточка одной настройки; кладётся в [SettingCards]. */
+@Composable
+fun SettingCard(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .island(Pl.surface2, Radius.card)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        content = content,
+    )
+}
+
+/** Заголовок и пояснение карточки настройки. */
+@Composable
+fun SettingHead(title: String, hint: String? = null) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        PlText(title, PlType.bodyStrong)
+        if (hint != null) PlText(hint, PlType.secondary, Pl.text2)
+    }
+}
+
 /** Заголовок раздела внутри подэкрана («Акцент», «Плеер»). */
 @Composable
 fun SectionTitle(text: String) {
-    PlText(text, PlType.title, modifier = Modifier.padding(horizontal = 20.dp))
+    PlText(text, PlType.title, modifier = Modifier.padding(horizontal = PAGE_INSET))
 }
 
 /** Подэкран настроек: стрелка назад, крупный заголовок и прокручиваемое содержимое. */
@@ -65,22 +93,17 @@ fun SectionTitle(text: String) {
 fun SettingsPageScaffold(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         BackBar(onBack)
-        PlText(title, PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
+        PlText(title, PlType.display, modifier = Modifier.padding(horizontal = PAGE_INSET))
         Spacer(Modifier.height(18.dp))
         content()
         Spacer(Modifier.height(16.dp))
     }
 }
 
-/** Значок 40×40 на плашке surface3. */
+/** Значок строки настроек, без плашки. */
 @Composable
 private fun RowIcon(@DrawableRes icon: Int) {
-    Box(
-        Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Pl.surface3),
-        contentAlignment = Alignment.Center,
-    ) {
-        PlIcon(icon, 20.dp, Pl.text)
-    }
+    PlIcon(icon, 22.dp, Pl.text2)
 }
 
 /** Строка-переход: значок, заголовок, подпись и шеврон «вправо». */
@@ -95,30 +118,31 @@ fun SettingsRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowIcon(icon)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(title, PlType.bodyStrong, maxLines = 1)
-            PlText(subtitle, PlType.caption, Pl.text3, maxLines = 1)
+            PlText(title, PlType.bodyMedium, maxLines = 1)
+            PlText(subtitle, PlType.secondary, Pl.text2, maxLines = 1)
         }
         Chevron()
     }
 }
 
-/** Переключатель макета: 52×32, ручка 24. Включён — акцент и белая ручка, выключен — surface4. */
+/** Переключатель 44×26 с ручкой 20. Включён — заливка акцентом, выключен — surface4. */
 @Composable
 fun PlSwitch(checked: Boolean, modifier: Modifier = Modifier) {
-    val track by animateColorAsState(if (checked) Pl.accent else Pl.surface4, tween(160), label = "switch-track")
-    val thumb by animateColorAsState(if (checked) Color.White else Pl.text2, tween(160), label = "switch-thumb")
-    val offset by animateDpAsState(if (checked) 24.dp else 4.dp, tween(160), label = "switch-offset")
-    Box(modifier.size(width = 52.dp, height = 32.dp).clip(CircleShape).background(track, CircleShape)) {
+    val track by animateColorAsState(if (checked) Pl.accentFill else Pl.surface4, tween(160), label = "switch-track")
+    val idle = if (Pl.isLight) Color.White else Pl.text2
+    val thumb by animateColorAsState(if (checked) Pl.onAccent else idle, tween(160), label = "switch-thumb")
+    val offset = animateDpAsState(if (checked) 21.dp else 3.dp, glideSpring(), label = "switch-offset")
+    Box(modifier.size(width = 44.dp, height = 26.dp).clip(CircleShape).background(track, CircleShape)) {
         Box(
             Modifier
-                .offset(x = offset, y = 4.dp)
-                .size(24.dp)
+                .offset { IntOffset(offset.value.roundToPx(), 3.dp.roundToPx()) }
+                .size(20.dp)
                 .background(thumb, CircleShape),
         )
     }
@@ -137,7 +161,7 @@ fun ToggleRow(
         Modifier
             .fillMaxWidth()
             .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
-            .padding(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -146,7 +170,7 @@ fun ToggleRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PlText(title, PlType.bodyStrong)
-            PlText(subtitle, PlType.caption, Pl.text3)
+            PlText(subtitle, PlType.secondary, Pl.text2)
         }
         Spacer(Modifier.width(14.dp))
         PlSwitch(checked)
@@ -165,17 +189,17 @@ fun ChoiceRow(
         Modifier
             .fillMaxWidth()
             .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-            .padding(start = 14.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PlText(title, PlType.bodyStrong)
-            PlText(hint, PlType.caption, Pl.text3)
+            PlText(hint, PlType.secondary, Pl.text2)
         }
         Spacer(Modifier.width(14.dp))
         Box(
             Modifier
-                .size(22.dp)
+                .size(20.dp)
                 .border(2.dp, if (selected) Pl.accent else Pl.textDisabled, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
@@ -187,5 +211,5 @@ fun ChoiceRow(
 /** Пояснение под группой строк: мелкий серый текст с полями как у заголовков. */
 @Composable
 fun SettingsNote(text: String) {
-    PlText(text, PlType.caption, Pl.text3, Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+    PlText(text, PlType.caption, Pl.text3, Modifier.padding(horizontal = PAGE_INSET, vertical = 8.dp))
 }

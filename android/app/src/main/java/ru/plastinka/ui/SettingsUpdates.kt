@@ -39,15 +39,15 @@ fun UpdatesScreen(onBack: () -> Unit) {
                 PlText(state.status(), PlType.caption, Pl.text3)
                 when (val s = state) {
                     is UpdateState.Checking -> CheckPill(false)
-                    is UpdateState.Downloading -> Pill(
+                    is UpdateState.Downloading -> PlButton(
                         "Отмена",
-                        kind = PillKind.Tonal,
+                        kind = ButtonKind.Secondary,
                         height = 40.dp,
                         fillWidth = true,
                         onClick = UpdateHolder::cancel,
                     )
                     is UpdateState.Ready -> {
-                        Pill(
+                        PlButton(
                             "Установить",
                             height = 40.dp,
                             fillWidth = true,
@@ -57,14 +57,14 @@ fun UpdatesScreen(onBack: () -> Unit) {
                     }
                     is UpdateState.Available -> {
                         if (s.found.apk != null) {
-                            Pill(
+                            PlButton(
                                 "Скачать и установить",
                                 height = 40.dp,
                                 fillWidth = true,
                                 onClick = UpdateHolder::download,
                             )
                         } else {
-                            Pill(
+                            PlButton(
                                 "Открыть страницу релиза",
                                 height = 40.dp,
                                 fillWidth = true,
@@ -75,9 +75,9 @@ fun UpdatesScreen(onBack: () -> Unit) {
                     }
                     is UpdateState.Failed -> {
                         // GitHub у части провайдеров не отвечает: страницу релиза можно открыть в браузере.
-                        Pill(
+                        PlButton(
                             "Открыть страницу релиза",
-                            kind = PillKind.Tonal,
+                            kind = ButtonKind.Secondary,
                             height = 40.dp,
                             fillWidth = true,
                             onClick = { openUrl(context, updateLatestPage()) },
@@ -98,9 +98,9 @@ fun UpdatesScreen(onBack: () -> Unit) {
 
 @Composable
 private fun CheckPill(enabled: Boolean) {
-    Pill(
+    PlButton(
         "Проверить обновления",
-        kind = PillKind.Tonal,
+        kind = ButtonKind.Secondary,
         height = 40.dp,
         fillWidth = true,
         enabled = enabled,

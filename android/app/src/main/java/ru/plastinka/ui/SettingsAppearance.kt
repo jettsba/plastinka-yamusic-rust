@@ -197,7 +197,7 @@ private fun ThemeCard(family: Family, tone: Tone, modifier: Modifier = Modifier)
             .selectable(selected = selected, role = Role.RadioButton, onClick = { ThemeState.selectFamily(family) }),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        ThemePreview(family.colors(tone), tone, selected)
+        ThemePreview(family.colors(tone), selected)
         Spacer(Modifier.height(6.dp))
         PlText(
             family.title,
@@ -217,9 +217,9 @@ private fun paletteColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFF
  * Цвета берутся из палитры, а не из текущей темы окна.
  */
 @Composable
-private fun ThemePreview(colors: PlColors, tone: Tone, selected: Boolean) {
+private fun ThemePreview(colors: PlColors, selected: Boolean) {
     val shape = RoundedCornerShape(12.dp)
-    val accent = paletteColor(resolveFor(AccentState.rgb, colors.bg, tone))
+    val accent = paletteColor(AccentShades.of(AccentState.rgb, colors).mark)
     val strong = paletteColor(colors.textPrimary)
     val soft = paletteColor(colors.textTertiary)
     Box(
@@ -348,11 +348,11 @@ private fun PreviewCard() {
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Pill("Слушать", Modifier.weight(1f), height = 44.dp, icon = R.drawable.ic_play_filled)
-        Pill(
+        PlButton("Слушать", Modifier.weight(1f), height = 44.dp, icon = R.drawable.ic_play_filled)
+        PlButton(
             "Перемешать",
             Modifier.weight(1f),
-            kind = PillKind.Outline,
+            kind = ButtonKind.Secondary,
             height = 44.dp,
             icon = R.drawable.ic_shuffle,
         )

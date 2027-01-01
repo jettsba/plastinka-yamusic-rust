@@ -87,10 +87,10 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Изменить…", kind = PillKind.Tonal, height = 40.dp, onClick = DownloadHolder::requestPick)
-                    Pill(
+                    PlButton("Изменить…", kind = ButtonKind.Secondary, height = 40.dp, onClick = DownloadHolder::requestPick)
+                    PlButton(
                         "Открыть папку",
-                        kind = PillKind.Tonal,
+                        kind = ButtonKind.Secondary,
                         height = 40.dp,
                         enabled = label != null,
                         onClick = Prefs.downloadTree?.let { tree -> { openFolder(context, tree) } },
@@ -107,7 +107,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 )
                 if (ui.active) {
                     Spacer(Modifier.height(10.dp))
-                    Pill("Отменить", kind = PillKind.Tonal, height = 40.dp, onClick = DownloadHolder::cancel)
+                    PlButton("Отменить", kind = ButtonKind.Secondary, height = 40.dp, onClick = DownloadHolder::cancel)
                 }
             }
         }

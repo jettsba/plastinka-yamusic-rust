@@ -148,7 +148,7 @@ internal fun StatusRow(title: String, text: String, action: String? = null, onAc
         }
         if (action != null) {
             Spacer(Modifier.width(12.dp))
-            Pill(action, kind = PillKind.Tonal, height = 36.dp, onClick = onAction)
+            PlButton(action, kind = ButtonKind.Secondary, height = 36.dp, onClick = onAction)
         }
     }
 }

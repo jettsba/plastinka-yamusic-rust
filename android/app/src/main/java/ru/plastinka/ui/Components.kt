@@ -1,18 +1,30 @@
 package ru.plastinka.ui
 
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,33 +34,59 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import ru.plastinka.R
 
 /** Открыть ссылку во внешнем браузере; если открыть нечем — тихо ничего не делаем. */
@@ -93,17 +131,21 @@ fun PlIcon(
     Icon(painterResource(id), contentDescription = null, modifier = modifier.size(size), tint = tint)
 }
 
-enum class PillKind { Primary, Outline, Tonal, Danger, Ghost }
+enum class ButtonKind { Primary, Secondary, OnCard, Danger, Ghost }
+
+/** Заливка кнопки без акцента и поля ввода в покое. */
+private const val SECONDARY_TINT = 0.07f
 
 /**
- * Кнопка-«таблетка». Высота 48/52 — обычная, 36–44 — малая.
+ * Кнопка с подписью; радиус — четверть высоты. Высота 48/52 — обычная, 36–44 — малая.
+ * [ButtonKind.OnCard] — та же [ButtonKind.Secondary] на карточке, чтобы не сливаться с ней.
  * `onClick == null` — некликабельная (предпросмотр).
  */
 @Composable
-fun Pill(
+fun PlButton(
     label: String,
     modifier: Modifier = Modifier,
-    kind: PillKind = PillKind.Primary,
+    kind: ButtonKind = ButtonKind.Primary,
     height: Dp = 48.dp,
     @DrawableRes icon: Int? = null,
     fillWidth: Boolean = false,
@@ -113,26 +155,165 @@ fun Pill(
 ) {
     val big = height >= 48.dp
     val (fill, textColor) = when (kind) {
-        PillKind.Primary -> Pl.accent to Pl.onAccent
-        PillKind.Outline -> Color.Transparent to Pl.text
-        PillKind.Tonal -> Pl.surface3 to Pl.text
-        PillKind.Danger -> Pl.errorSoft to Pl.error
-        PillKind.Ghost -> Color.Transparent to ghostColor
+        ButtonKind.Primary -> Pl.accentFill to Pl.onAccent
+        ButtonKind.Secondary -> Pl.tint(SECONDARY_TINT) to Pl.text
+        ButtonKind.OnCard -> Pl.tint(0.12f) to Pl.text
+        ButtonKind.Danger -> Pl.errorSoft to Pl.error
+        ButtonKind.Ghost -> Color.Transparent to ghostColor
     }
+    val shown = if (enabled || kind == ButtonKind.Ghost) fill else Pl.tint(0.05f)
+    val color = if (enabled) textColor else Pl.textDisabled
+    val small = height <= 40.dp
     var m = modifier
     if (fillWidth) m = m.fillMaxWidth()
-    m = m.height(height).clip(CircleShape).background(fill, CircleShape)
-    if (kind == PillKind.Outline) m = m.border(1.dp, Pl.outline, CircleShape)
-    if (onClick != null) m = m.clickable(enabled = enabled, onClick = onClick)
+    m = m.height(height).clip(RoundedCornerShape(height / 4)).background(shown)
+    if (onClick != null) m = m.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     Row(
-        m.padding(start = if (icon != null) (if (big) 18.dp else 14.dp) else (if (big) 22.dp else 16.dp),
-            end = if (big) 22.dp else 16.dp),
+        m.padding(
+            start = if (small) 12.dp else if (icon != null) 14.dp else 16.dp,
+            end = if (small) 12.dp else 16.dp,
+        ),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val c = if (enabled) textColor else textColor.copy(alpha = 0.5f)
-        if (icon != null) PlIcon(icon, if (big) 18.dp else 16.dp, c)
-        PlText(label, if (big) PlType.bodyStrong else PlType.secondaryStrong, c, maxLines = 1)
+        if (icon != null) PlIcon(icon, if (big) 18.dp else 16.dp, color)
+        PlText(label, if (big) PlType.bodyStrong else PlType.secondaryStrong, color, maxLines = 1)
+    }
+}
+
+/** Кнопка-значок с заливкой [ButtonKind.Secondary] и радиусом в четверть: шапки страниц. */
+@Composable
+fun SquareButton(
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    tint: Color = Pl.text,
+    description: String? = null,
+) {
+    Box(
+        modifier
+            .size(size)
+            .clip(RoundedCornerShape(size / 4))
+            .background(Pl.tint(SECONDARY_TINT))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (description != null) contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        PlIcon(icon, 20.dp, tint)
+    }
+}
+
+/** Таблетка выбора (настройки волны, пресеты эквалайзера): выбранная залита акцентом. */
+@Composable
+fun Choice(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+) {
+    val content = if (selected) Pl.onAccent else Pl.text
+    Row(
+        modifier
+            .height(36.dp)
+            .clip(RoundedCornerShape(Radius.control))
+            .background(if (selected) Pl.accentFill else Pl.surface3)
+            .selectable(selected = selected, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) PlIcon(icon, 16.dp, content)
+        PlText(label, PlType.secondaryMedium, content, maxLines = 1)
+    }
+}
+
+/** Пружина подсветки меню и переключателей. */
+fun <T> glideSpring() = spring<T>(dampingRatio = 0.8f, stiffness = 260f)
+
+/**
+ * Переключатель из нескольких вариантов: подсветка выбранного переезжает пружиной, первый
+ * показ без движения. [plate] — с подложкой (в карточке настроек), без неё — вкладки
+ * страницы. [fill] — пункты равной ширины на всю строку, иначе ряд прокручивается вбок,
+ * когда не помещается.
+ */
+@Composable
+fun Segmented(
+    items: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    plate: Boolean = false,
+    fill: Boolean = false,
+) {
+    val light = Pl.isLight
+    val glow = when {
+        !light -> Pl.surface4
+        plate -> Pl.surface1
+        else -> Pl.surface3
+    }
+    val base = if (light) Pl.surface3 else Pl.surface1
+    // Для каждого пункта: x — левый край, y — ширина, px.
+    val places = remember(items) { mutableStateMapOf<Int, Offset>() }
+    val left = remember(items) { Animatable(0f) }
+    val width = remember(items) { Animatable(0f) }
+    // Номер пункта, под которым подсветка уже стоит; -1 — ещё нигде.
+    var placedAt by remember(items) { mutableIntStateOf(-1) }
+    val target = places[selected]
+    LaunchedEffect(items, selected, target) {
+        if (target == null) return@LaunchedEffect
+        if (placedAt < 0 || placedAt == selected) {
+            // Первый показ или сменилась только раскладка: без движения.
+            left.snapTo(target.x)
+            width.snapTo(target.y)
+            placedAt = selected
+        } else {
+            // Сразу, а не после анимации: вернулись к прежнему пункту на полпути — тоже едем, а не прыгаем.
+            placedAt = selected
+            launch { left.animateTo(target.x, glideSpring()) }
+            width.animateTo(target.y, glideSpring())
+        }
+    }
+    val itemRadius = 8.dp
+    var outer = modifier
+    if (fill) outer = outer.fillMaxWidth()
+    if (plate) outer = outer.clip(RoundedCornerShape(Radius.control)).background(base).padding(3.dp)
+    val scroll = rememberScrollState()
+    var row: Modifier = if (fill) Modifier.fillMaxWidth() else Modifier.horizontalScroll(scroll)
+    row = row.selectableGroup().drawBehind {
+        val own = places[selected] ?: return@drawBehind
+        // До первого размещения анимации ещё не на месте: рисуем сразу под выбранным.
+        val first = placedAt < 0
+        drawRoundRect(
+            glow,
+            topLeft = Offset(if (first) own.x else left.value, 0f),
+            size = Size(if (first) own.y else width.value, size.height),
+            cornerRadius = CornerRadius(itemRadius.toPx()),
+        )
+    }
+    Box(outer) {
+        Row(row) {
+            items.forEachIndexed { index, label ->
+                Box(
+                    Modifier
+                        .then(if (fill) Modifier.weight(1f) else Modifier)
+                        .onPlaced { places[index] = Offset(it.positionInParent().x, it.size.width.toFloat()) }
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(itemRadius))
+                        .selectable(selected = index == selected, role = Role.Tab) { onSelect(index) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlText(
+                        label,
+                        PlType.secondaryStrong,
+                        if (index == selected) Pl.text else Pl.text2,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -185,6 +366,22 @@ fun Chip(
     }
 }
 
+/** Значок Play/Pause: один переходит в другой за 180 мс (растёт и проявляется). */
+@Composable
+fun PlayGlyph(playing: Boolean, size: Dp, color: Color, modifier: Modifier = Modifier) {
+    AnimatedContent(
+        targetState = playing,
+        modifier = modifier.size(size),
+        transitionSpec = {
+            (scaleIn(tween(180), initialScale = 0.6f) + fadeIn(tween(180))) togetherWith
+                (scaleOut(tween(180), targetScale = 0.6f) + fadeOut(tween(180)))
+        },
+        label = "play-glyph",
+    ) { shown ->
+        PlIcon(if (shown) R.drawable.ic_pause_filled else R.drawable.ic_play_filled, size, color)
+    }
+}
+
 /**
  * Круглая кнопка Play/Pause; иконка — 42 % размера. `loading` — звук ждёт сеть: по краю
  * кнопки крутится тонкий ободок, значок остаётся (как спиннер на десктопе).
@@ -195,25 +392,27 @@ fun PlayButton(
     playing: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    color: Color = Pl.accent,
+    color: Color = Pl.accentFill,
     onColor: Color = Pl.onAccent,
     loading: Boolean = false,
 ) {
-    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val source = remember { MutableInteractionSource() }
     val shown by rememberPressedColor(color, source)
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed) 0.94f else 1f, tween(120), label = "press-scale")
     Box(
         modifier
             .size(size)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
             .clip(CircleShape)
             .background(shown, CircleShape)
-            .clickable(interactionSource = source, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick),
+            .clickable(interactionSource = source, indication = LocalIndication.current, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        PlIcon(
-            if (playing) R.drawable.ic_pause_filled else R.drawable.ic_play_filled,
-            size * 0.42f,
-            onColor,
-        )
+        PlayGlyph(playing, size * 0.42f, onColor)
         if (loading) {
             CircularProgressIndicator(
                 Modifier.size(size - 6.dp),
@@ -225,20 +424,17 @@ fun PlayButton(
 }
 
 /**
- * Цвет круглой кнопки с откликом нажатия: при нажатии темнеет на 16 % (как `Pressed` у кнопки волны
- * на десктопе) и возвращается, смена цвета 120 мс (`HOVER`).
+ * Цвет круглой кнопки с откликом нажатия за 120 мс: заливка акцентом переходит в
+ * `accentPressed`, любой другой цвет темнеет на 16 %.
  */
 @Composable
 fun rememberPressedColor(
     base: Color,
-    source: androidx.compose.foundation.interaction.InteractionSource,
-): androidx.compose.runtime.State<Color> {
+    source: InteractionSource,
+): State<Color> {
     val pressed by source.collectIsPressedAsState()
-    return androidx.compose.animation.animateColorAsState(
-        if (pressed) androidx.compose.ui.graphics.lerp(base, Color.Black, 0.16f) else base,
-        androidx.compose.animation.core.tween(120),
-        label = "pressed",
-    )
+    val down = if (base == Pl.accentFill) Pl.accentPressed else lerp(base, Color.Black, 0.16f)
+    return animateColorAsState(if (pressed) down else base, tween(120), label = "pressed")
 }
 
 /** Запрос картинки обложки с плавной сменой [fadeMs] мс; 0 — обычная ссылка. */
@@ -285,7 +481,7 @@ data class AvatarInfo(val url: String?, val letter: String)
 val LocalAvatar = androidx.compose.runtime.staticCompositionLocalOf { AvatarInfo(null, "") }
 
 /**
- * Аватар: серый градиент, под ним буква имени (или иконка без имени), поверх —
+ * Аватар: ровная заливка, под ним буква имени (или иконка без имени), поверх —
  * картинка Яндекс ID. Нет картинки или сбой загрузки — остаётся буква.
  * Картинка только в памяти: дисковый кэш Coil выключен.
  */
@@ -296,13 +492,7 @@ fun Avatar(size: Dp, modifier: Modifier = Modifier) {
         modifier
             .size(size)
             .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF3A3A3A), Color(0xFF6A6A6A)),
-                    start = Offset.Zero,
-                    end = Offset.Infinite,
-                ),
-            ),
+            .background(Pl.tint(0.12f)),
         contentAlignment = Alignment.Center,
     ) {
         if (info.letter.isEmpty()) {
@@ -329,22 +519,29 @@ fun Avatar(size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** Логотип-пластинка: диск, дорожки, «яблоко» акцентом и отверстие. */
+/**
+ * Логотип-пластинка (десктоп: `logo`): чёрный диск в любой теме, две дорожки, наклейка
+ * акцентом и отверстие. Обводка края нужна только на тёмном фоне.
+ */
 @Composable
 fun Vinyl(size: Dp, modifier: Modifier = Modifier) {
     val accent = Pl.accent
+    val hole = Pl.bg
+    val edgeColor = if (Pl.isLight) null else Pl.surface4
     Canvas(modifier.size(size)) {
         val s = this.size.minDimension
         val center = Offset(s / 2, s / 2)
-        val ringStroke = 1.dp.toPx()
-        val edge = 1.5.dp.toPx()
-        drawCircle(Color(0xFF111111), radius = s / 2, center = center)
-        drawCircle(Color(0xFF2E2E2E), radius = s / 2 - edge / 2, center = center, style = Stroke(edge))
-        for (k in listOf(0.86f, 0.72f, 0.58f, 0.46f)) {
-            drawCircle(Color(0xFF262626), radius = s * k / 2, center = center, style = Stroke(ringStroke))
-        }
-        drawCircle(accent, radius = s * 0.344f / 2, center = center)
-        drawCircle(Color.Black, radius = s * 0.055f / 2, center = center)
+        val line = 1.dp.toPx()
+        // Доли диаметра от 28, как на десктопе; обводка — внутри круга.
+        fun ring(color: Color, part: Float) =
+            drawCircle(color, radius = (s * part / 28f - line) / 2, center = center, style = Stroke(line))
+        drawCircle(Color(0xFF08090B), radius = s / 2, center = center)
+        if (edgeColor != null) ring(edgeColor, 28f)
+        val groove = Color.White.copy(alpha = 0.1f)
+        ring(groove, 22f)
+        ring(groove, 17f)
+        drawCircle(accent, radius = s * 11f / 56f, center = center)
+        drawCircle(hole, radius = maxOf(s * 3f / 56f, line), center = center)
     }
 }
 
@@ -427,7 +624,7 @@ fun BackBar(onBack: () -> Unit, height: Dp = 52.dp) {
         contentAlignment = Alignment.CenterStart,
     ) {
         Box(
-            Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onBack),
+            Modifier.size(44.dp).clip(RoundedCornerShape(11.dp)).clickable(onClick = onBack),
             contentAlignment = Alignment.Center,
         ) {
             PlIcon(R.drawable.ic_back, 24.dp, Pl.text)
@@ -449,26 +646,34 @@ fun Chevron(modifier: Modifier = Modifier, color: Color = Pl.text3) {
     }
 }
 
-/** Строка списка: обложка 48 (радиус 8 — квадрат, 24 — круг), название и необязательная подпись. */
+/** Строка списка: обложка 48 (квадрат или круг), название и необязательная подпись. */
 @Composable
 fun MediaRow(
     coverUrl: String?,
     seed: String,
+    /** Радиус обложки от 24 dp — круг, меньше — квадрат со скруглением строки. */
     radius: Dp,
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
     /** Кнопка справа (Play у карточки); `null` — без неё. */
     trailing: (@Composable () -> Unit)? = null,
+    /** Строка играет сейчас. */
+    current: Boolean = false,
 ) {
     Row(
-        Modifier.fillMaxWidth().height(64.dp).clickable(onClick = onClick).padding(horizontal = 16.dp),
+        Modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .rowSurface(current)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Cover(coverUrl, seed, 48.dp, radius)
+        Cover(coverUrl, seed, 48.dp, if (radius >= 24.dp) radius else Radius.cover)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(title, PlType.body, maxLines = 1)
+            PlText(title, PlType.bodyMedium, maxLines = 1)
             if (subtitle != null) PlText(subtitle, PlType.secondary, Pl.text2, maxLines = 1)
         }
         if (trailing != null) {
@@ -479,7 +684,7 @@ fun MediaRow(
 }
 
 /**
- * Плитка: квадратная обложка с радиусом 16 на всю ширину `modifier`, под ней
+ * Плитка: квадратная обложка с радиусом 8 на всю ширину `modifier`, под ней
  * название (`secondaryStrong`) и подпись (`caption`, по умолчанию в одну строку).
  */
 @Composable
@@ -494,9 +699,9 @@ fun MediaTile(
     overlay: (@Composable BoxScope.() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(Radius.tile)
     // Зона нажатия скруглена только сверху: скругление снизу срезало бы начало подписи.
-    val touchShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
+    val touchShape = RoundedCornerShape(topStart = Radius.tile, topEnd = Radius.tile)
     Column(modifier.clip(touchShape).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(coverPlaceholder(seed), shape)) {
             if (coverUrl != null) {
@@ -511,7 +716,40 @@ fun MediaTile(
         }
         Spacer(Modifier.height(6.dp))
         PlText(title, PlType.secondaryStrong, maxLines = 1)
-        if (!subtitle.isNullOrEmpty()) PlText(subtitle, PlType.caption, Pl.text3, maxLines = subtitleLines)
+        if (!subtitle.isNullOrEmpty()) PlText(subtitle, PlType.caption, Pl.text2, maxLines = subtitleLines)
+    }
+}
+
+/** Тихая ссылка («Все треки»). */
+@Composable
+fun MoreLink(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    PlText(
+        label,
+        PlType.secondaryStrong,
+        Pl.text2,
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        maxLines = 1,
+    )
+}
+
+/** Заголовок раздела страницы и, если есть, ссылка [more] справа. */
+@Composable
+fun SectionHeader(
+    title: String,
+    more: String? = null,
+    modifier: Modifier = Modifier,
+    onMore: () -> Unit = {},
+) {
+    Row(
+        // Справа поле меньше на собственное поле ссылки: её подпись встаёт на общий край.
+        modifier.fillMaxWidth().height(40.dp).padding(start = PAGE_INSET, end = PAGE_INSET - 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlText(title, PlType.title, modifier = Modifier.weight(1f), maxLines = 1)
+        if (more != null) MoreLink(more, onMore)
     }
 }
 
@@ -529,12 +767,89 @@ fun LoadingBox() {
     Centered { CircularProgressIndicator(Modifier.size(28.dp), color = Pl.accent, strokeWidth = 2.dp) }
 }
 
+/** Пусто или сбой: значок, заголовок, пояснение и кнопка по центру; лишнее можно не давать. */
+@Composable
+fun EmptyState(
+    @DrawableRes icon: Int?,
+    title: String?,
+    text: String? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Centered {
+        if (icon != null) {
+            PlIcon(icon, 40.dp, Pl.text3)
+            Spacer(Modifier.height(8.dp))
+        }
+        if (title != null) PlText(title, PlType.title, textAlign = TextAlign.Center)
+        if (text != null) {
+            PlText(text, PlType.secondary, Pl.text2, Modifier.widthIn(max = 280.dp), textAlign = TextAlign.Center)
+        }
+        if (action != null) {
+            Spacer(Modifier.height(8.dp))
+            action()
+        }
+    }
+}
+
 /** Ошибка загрузки: понятный текст и «Повторить». */
 @Composable
 fun ErrorState(message: String, onRetry: () -> Unit) {
-    Centered {
-        PlText(message, PlType.secondary, Pl.text2, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(8.dp))
-        Pill("Повторить", kind = PillKind.Tonal, height = 44.dp, icon = R.drawable.ic_retry, onClick = onRetry)
+    EmptyState(R.drawable.ic_about, title = null, text = message) {
+        PlButton("Повторить", kind = ButtonKind.Secondary, height = 44.dp, icon = R.drawable.ic_retry, onClick = onRetry)
     }
+}
+
+/**
+ * Поле ввода 48 dp: заливка без рамки, в фокусе — тонкая рамка акцентом.
+ * [trailing] — например, кнопка очистки.
+ */
+@Composable
+fun PlField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    @DrawableRes icon: Int? = null,
+    enabled: Boolean = true,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(Radius.card)
+    val accent = Pl.accent
+    val fill = Pl.tint(SECONDARY_TINT)
+    val hint = Pl.text3
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth().height(48.dp),
+        enabled = enabled,
+        singleLine = true,
+        textStyle = PlType.body.copy(color = if (enabled) Pl.text else Pl.textDisabled),
+        cursorBrush = SolidColor(accent),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        interactionSource = source,
+        decorationBox = { input ->
+            Row(
+                Modifier
+                    .clip(shape)
+                    .background(fill)
+                    // Прозрачную рамку не рисуем: она съедала бы пиксель заливки по краю.
+                    .then(if (focused) Modifier.border(1.dp, accent, shape) else Modifier)
+                    .padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) PlIcon(icon, 18.dp, hint)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) PlText(placeholder, PlType.body, hint, maxLines = 1)
+                    input()
+                }
+                trailing?.invoke()
+            }
+        },
+    )
 }

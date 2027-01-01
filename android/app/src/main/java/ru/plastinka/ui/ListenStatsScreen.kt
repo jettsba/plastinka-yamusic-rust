@@ -168,18 +168,18 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     PairRow(
-                        { Pill("Поделиться", it, kind = PillKind.Tonal, fillWidth = true, onClick = { share(context, data) }) },
-                        { Pill("Скопировать", it, kind = PillKind.Tonal, fillWidth = true, onClick = { copyStats(context, data) }) },
+                        { PlButton("Поделиться", it, kind = ButtonKind.Secondary, fillWidth = true, onClick = { share(context, data) }) },
+                        { PlButton("Скопировать", it, kind = ButtonKind.Secondary, fillWidth = true, onClick = { copyStats(context, data) }) },
                     )
-                    Pill(
+                    PlButton(
                         "Экспортировать",
-                        kind = PillKind.Tonal,
+                        kind = ButtonKind.Secondary,
                         fillWidth = true,
                         onClick = { launchPicker(context) { exportLauncher.launch(exportFileName(todayLocal())) } },
                     )
-                    Pill(
+                    PlButton(
                         "Восстановить из файла",
-                        kind = PillKind.Tonal,
+                        kind = ButtonKind.Secondary,
                         fillWidth = true,
                         onClick = {
                             launchPicker(context) {
@@ -187,9 +187,9 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
                             }
                         },
                     )
-                    Pill(
+                    PlButton(
                         "Сбросить время",
-                        kind = PillKind.Danger,
+                        kind = ButtonKind.Danger,
                         fillWidth = true,
                         onClick = { confirmReset = true },
                     )

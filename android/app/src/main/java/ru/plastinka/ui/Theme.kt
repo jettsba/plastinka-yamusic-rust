@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -38,8 +37,8 @@ import ru.plastinka.data.Prefs
 
 /**
  * Готовые акценты интерфейса: порядок, ключи и цвета те же, что на десктопе
- * (src/ui/theme.rs). [rgb] — исходный цвет `0xRRGGBB`; в светлом тоне интерфейс
- * показывает затемнённый (см. [ThemeMath.legibleOn]), образцы в настройках — исходный.
+ * (src/ui/theme.rs). [rgb] — исходный цвет `0xRRGGBB`; интерфейс берёт из него оттенки
+ * [AccentShades], образцы в настройках — исходный.
  */
 enum class Accent(val key: String, val title: String, val rgb: Int) {
     Red("red", "Красный", 0xFA2D48),
@@ -86,12 +85,6 @@ object AccentState {
     /** Название для подписи: «Красный» или «Свой цвет». */
     val title: String get() = if (custom != null) "Свой цвет" else preset.title
 
-    /**
-     * Акцент в тоне [tone] на фоне [bg]. Тёмный: слишком тёмный свой цвет осветляется
-     * ([ColorMath.readable]). Светлый: слишком светлый затемняется до контраста 3:1.
-     */
-    fun resolve(bg: Int, tone: Tone): Int = resolveFor(rgb, bg, tone)
-
     /** После [Prefs.load]. */
     fun load() {
         val key = Prefs.accentKey()
@@ -111,18 +104,12 @@ object AccentState {
         Prefs.saveAccentKey(accent.key)
     }
 
-    /** Свой цвет сохраняется как выбран; под тон его подгоняет [resolve]. */
+    /** Свой цвет сохраняется как выбран; под палитру его подгоняет [AccentShades]. */
     fun selectCustom(rgb: Int) {
         val value = rgb and 0xFFFFFF
         custom = value
         Prefs.saveAccentKey(ColorMath.formatHex(value))
     }
-}
-
-/** Акцент [rgb] в тоне [tone] на фоне [bg]: тёмный осветляется ([ColorMath.readable]), светлый затемняется. */
-fun resolveFor(rgb: Int, bg: Int, tone: Tone): Int {
-    if (tone == Tone.Dark) return ThemeMath.lightenOn(ColorMath.readable(rgb), bg)
-    return ThemeMath.legibleOn(rgb, bg, tone)
 }
 
 /**
@@ -170,84 +157,72 @@ fun onColorFor(background: Color): Color {
 
 private fun rgbColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
-/** Цвета одного тона одной палитры плюс акцент, уже подогнанный под фон. */
+/** Цвета одного тона одной палитры плюс оттенки акцента, посчитанные под неё. */
 @Immutable
 class PlScheme(val tone: Tone, colors: PlColors, accentRgb: Int) {
-    /** Фон как `0xRRGGBB`: для подгонки цветов под него. */
-    val bgRgb = colors.bg and 0xFFFFFF
+    /** Палитра как есть: чтобы посчитать оттенки другого акцента (окно выбора цвета). */
+    val palette = colors
     val bg = rgbColor(colors.bg)
     val surface1 = rgbColor(colors.surface1)
     val surface2 = rgbColor(colors.surface2)
     val surface3 = rgbColor(colors.surface3)
     val surface4 = rgbColor(colors.surface4)
+    val popover = rgbColor(colors.popover)
     val border = rgbColor(colors.border)
     val outline = rgbColor(colors.outline)
     val text = rgbColor(colors.textPrimary)
     val text2 = rgbColor(colors.textSecondary)
     val text3 = rgbColor(colors.textTertiary)
     val textDisabled = rgbColor(colors.textDisabled)
-    val error = if (tone == Tone.Dark) Color(0xFFFF6B6B) else Color(0xFFD23F3F)
-    val errorSoft = error.copy(alpha = 0.14f)
-    val growth = if (tone == Tone.Dark) Color(0xFF4CD07D) else Color(0xFF1C9A50)
-    val accent = rgbColor(accentRgb)
+    val error = if (tone == Tone.Dark) Color(0xFFFF7A7A) else Color(0xFFAE2019)
+    val errorSoft = error.copy(alpha = 0.12f)
+    val growth = if (tone == Tone.Dark) Color(0xFF4CD07D) else Color(0xFF198F4A)
+    private val shades = AccentShades.of(accentRgb, colors)
+    val accent = rgbColor(shades.mark)
+    val accentText = rgbColor(shades.text)
+    val accentFill = rgbColor(shades.fill)
+    val accentPressed = rgbColor(shades.pressed)
     val accentSoft = accent.copy(alpha = 0.14f)
-    val onAccent = onColorFor(accent)
+    val onAccent = rgbColor(shades.onFill)
 
-    /** Рамка карточки и листа: середина между `border` и `outline` (в «Классике» тёмной 0x262626). */
-    val edge = lerp(border, outline, 0.5f)
+    /** Подсветка выбранного пункта меню: меню лежит на базе, а в светлом тоне база серая. */
+    val baseSelected = if (tone == Tone.Dark) surface2 else surface1
 
     /** Затемнение под шторками и диалогами: как `scrim()` на десктопе. */
     val scrim = if (tone == Tone.Dark) Color(0xB8000000) else Color(0x660F0F14)
+
+    /** Цвет текста с прозрачностью [alpha]: на любой поверхности даёт следующую ступень. */
+    fun tint(alpha: Float): Color = text.copy(alpha = alpha)
 
     /** Тень слабее в светлом тоне: вдвое, как на десктопе. */
     fun shadowAlpha(dark: Float): Float = if (tone == Tone.Dark) dark else dark * 0.5f
 
     companion object {
-        fun build(family: Family, tone: Tone): PlScheme {
-            val colors = family.colors(tone)
-            return PlScheme(tone, colors, AccentState.resolve(colors.bg, tone))
-        }
+        fun build(family: Family, tone: Tone): PlScheme = PlScheme(tone, family.colors(tone), AccentState.rgb)
     }
 }
 
-/** Material-схема по цветам [s]: тот же тон, те же поверхности. */
-private fun materialScheme(s: PlScheme): ColorScheme = if (s.tone == Tone.Dark) {
-    darkColorScheme(
-        primary = s.accent,
+/** Material-схема по цветам [s]: тот же тон, те же поверхности, без подкраски акцентом. */
+private fun materialScheme(s: PlScheme): ColorScheme {
+    val base = if (s.tone == Tone.Dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = s.accentFill,
         onPrimary = s.onAccent,
-        secondary = s.accent,
+        secondary = s.accentFill,
         onSecondary = s.onAccent,
-        tertiary = s.accent,
+        tertiary = s.accentFill,
         background = s.bg,
         onBackground = s.text,
         surface = s.surface1,
         onSurface = s.text,
         surfaceVariant = s.surface3,
         onSurfaceVariant = s.text2,
-        surfaceContainer = s.surface2,
-        surfaceContainerHigh = s.surface2,
-        outline = s.outline,
-        outlineVariant = s.border,
-        error = s.error,
-    )
-} else {
-    lightColorScheme(
-        primary = s.accent,
-        onPrimary = s.onAccent,
-        secondary = s.accent,
-        onSecondary = s.onAccent,
-        tertiary = s.accent,
-        background = s.bg,
-        onBackground = s.text,
-        surface = s.surface1,
-        onSurface = s.text,
-        surfaceVariant = s.surface3,
-        onSurfaceVariant = s.text2,
-        surfaceContainer = s.surface2,
-        surfaceContainerHigh = s.surface2,
-        surfaceContainerHighest = s.surface3,
-        surfaceContainerLow = s.surface1,
-        surfaceContainerLowest = s.bg,
+        surfaceTint = Color.Transparent,
+        surfaceContainer = s.popover,
+        surfaceContainerHigh = s.popover,
+        surfaceContainerHighest = s.popover,
+        surfaceContainerLow = s.popover,
+        surfaceContainerLowest = s.popover,
         outline = s.outline,
         outlineVariant = s.border,
         error = s.error,
@@ -270,6 +245,7 @@ object Pl {
     val surface2: Color @Composable @ReadOnlyComposable get() = LocalPl.current.surface2
     val surface3: Color @Composable @ReadOnlyComposable get() = LocalPl.current.surface3
     val surface4: Color @Composable @ReadOnlyComposable get() = LocalPl.current.surface4
+    val popover: Color @Composable @ReadOnlyComposable get() = LocalPl.current.popover
     val border: Color @Composable @ReadOnlyComposable get() = LocalPl.current.border
     val outline: Color @Composable @ReadOnlyComposable get() = LocalPl.current.outline
     val text: Color @Composable @ReadOnlyComposable get() = LocalPl.current.text
@@ -281,17 +257,29 @@ object Pl {
     val growth: Color @Composable @ReadOnlyComposable get() = LocalPl.current.growth
     val darkText = Color(0xFF0A0A0A)
 
-    /** Акцент в текущем тоне: в светлом при необходимости затемнён до контраста 3:1 с фоном. */
+    /** Акцент для значков и сыгранной части дорожки: контраст с поверхностями не меньше 3:1. */
     val accent: Color @Composable @ReadOnlyComposable get() = LocalPl.current.accent
+
+    /** Акцент для текста: контраст не меньше 4,5:1. */
+    val accentText: Color @Composable @ReadOnlyComposable get() = LocalPl.current.accentText
+
+    /** Заливка главной кнопки и она же при нажатии. */
+    val accentFill: Color @Composable @ReadOnlyComposable get() = LocalPl.current.accentFill
+    val accentPressed: Color @Composable @ReadOnlyComposable get() = LocalPl.current.accentPressed
     val accentSoft: Color @Composable @ReadOnlyComposable get() = LocalPl.current.accentSoft
 
-    /** Цвет текста на акценте: на светлом — тёмный, на тёмном — белый. */
+    /** Цвет текста и значка на [accentFill]. */
     val onAccent: Color @Composable @ReadOnlyComposable get() = LocalPl.current.onAccent
 
-    val edge: Color @Composable @ReadOnlyComposable get() = LocalPl.current.edge
+    val baseSelected: Color @Composable @ReadOnlyComposable get() = LocalPl.current.baseSelected
     val scrim: Color @Composable @ReadOnlyComposable get() = LocalPl.current.scrim
     val tone: Tone @Composable @ReadOnlyComposable get() = LocalPl.current.tone
     val isLight: Boolean @Composable @ReadOnlyComposable get() = LocalPl.current.tone == Tone.Light
+
+    /** Цвет текста с прозрачностью [alpha]: заливка кнопок без акцента, поля, несыгранная дорожка. */
+    @Composable
+    @ReadOnlyComposable
+    fun tint(alpha: Float): Color = LocalPl.current.tint(alpha)
 
     /** Альфа тени: в светлом тоне вдвое меньше. */
     @Composable
@@ -333,45 +321,54 @@ fun PlDarkScope(content: @Composable () -> Unit) {
 
 val Inter = FontFamily(
     Font(R.font.inter_regular, FontWeight.Normal),
+    Font(R.font.inter_medium, FontWeight.Medium),
     Font(R.font.inter_semibold, FontWeight.SemiBold),
     Font(R.font.inter_bold, FontWeight.Bold),
     Font(R.font.inter_extrabold, FontWeight.ExtraBold),
 )
 
-private const val TNUM = "tnum"
+/** Inter для крупных кеглей: плотные пробелы и мелкие детали. */
+val InterDisplay = FontFamily(Font(R.font.inter_display_bold, FontWeight.Bold))
 
 private fun style(
     weight: FontWeight,
     size: Int,
     line: Int,
     tracking: Double = 0.0,
-    tnum: Boolean = false,
+    family: FontFamily = Inter,
 ) = TextStyle(
-    fontFamily = Inter,
+    fontFamily = family,
     fontWeight = weight,
     fontSize = size.sp,
     lineHeight = line.sp,
     letterSpacing = tracking.em,
-    fontFeatureSettings = if (tnum) TNUM else null,
 )
 
-/** Шкала текста макета: [начертание, размер, межстрочный, трекинг]. */
+private fun displayStyle(size: Int, line: Int, tracking: Double = 0.0) =
+    style(FontWeight.Bold, size, line, tracking, InterDisplay)
+
+/** Шкала текста. В Medium и Display Bold нет `tnum`: время набирают стилями на Regular и SemiBold. */
 object PlType {
-    val hero = style(FontWeight.ExtraBold, 40, 44, -0.02)
-    val display = style(FontWeight.ExtraBold, 32, 38, -0.015)
-    val playerTitle = style(FontWeight.ExtraBold, 28, 34, -0.01)
-    val lyrics = style(FontWeight.Bold, 24, 32, -0.005)
-    val title = style(FontWeight.Bold, 22, 28, -0.005)
-    val headline = style(FontWeight.Bold, 17, 22)
+    val hero = displayStyle(40, 46)
+    val display = displayStyle(30, 36)
+    val playerTitle = displayStyle(28, 34)
+    val heading = displayStyle(24, 30)
+    val title = style(FontWeight.SemiBold, 20, 26)
+    val headline = style(FontWeight.SemiBold, 17, 22)
+    val subhead = style(FontWeight.Medium, 17, 22)
     val body = style(FontWeight.Normal, 16, 22)
+    val bodyMedium = style(FontWeight.Medium, 16, 22)
     val bodyStrong = style(FontWeight.SemiBold, 16, 22)
     val secondary = style(FontWeight.Normal, 14, 18)
+    val secondaryMedium = style(FontWeight.Medium, 14, 18)
     val secondaryStrong = style(FontWeight.SemiBold, 14, 18)
     val caption = style(FontWeight.Normal, 12, 16)
     val captionStrong = style(FontWeight.SemiBold, 12, 16)
     val micro = style(FontWeight.SemiBold, 11, 14, 0.02)
     val badge = style(FontWeight.Bold, 9, 12)
-    val code = style(FontWeight.Bold, 40, 48, 0.08, tnum = true)
+    val lyrics = style(FontWeight.ExtraBold, 25, 32)
+    val lyricsPanel = style(FontWeight.Bold, 20, 26)
+    val code = displayStyle(38, 46, 0.06)
 }
 
 /** Material-типографика на Inter, чтобы старые экраны не выбивались из шрифта. */

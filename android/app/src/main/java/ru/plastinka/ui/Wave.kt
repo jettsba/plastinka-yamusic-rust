@@ -191,7 +191,7 @@ private fun WaveIdle(model: AppViewModel, player: PlayerController?, onOpenSetti
                         .background(Pl.accent.copy(alpha = 0.22f), CircleShape),
                 )
                 val startSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                val startColor by rememberPressedColor(Pl.accent, startSource)
+                val startColor by rememberPressedColor(Pl.accentFill, startSource)
                 Box(
                     Modifier
                         .size(100.dp)

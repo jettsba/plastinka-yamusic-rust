@@ -294,6 +294,6 @@ private fun NewPlaylistField(title: String, onChange: (String) -> Unit, enabled:
                 }
             },
         )
-        Pill("Создать", kind = PillKind.Primary, height = 44.dp, enabled = enabled, onClick = onCreate)
+        PlButton("Создать", kind = ButtonKind.Primary, height = 44.dp, enabled = enabled, onClick = onCreate)
     }
 }

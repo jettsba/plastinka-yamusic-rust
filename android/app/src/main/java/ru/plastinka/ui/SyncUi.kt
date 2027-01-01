@@ -106,7 +106,7 @@ internal fun SyncSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
             PlText("Слушать вместе", PlType.title)
             if (!Prefs.syncEnabled) {
                 PlText(EXPLAIN, PlType.secondary, Pl.text2)
-                Pill("Включить", fillWidth = true, onClick = { Prefs.changeSyncEnabled(true) })
+                PlButton("Включить", fillWidth = true, onClick = { Prefs.changeSyncEnabled(true) })
             } else {
                 LinkStatus(ui, service)
                 ui.problem?.let { problem ->
@@ -120,9 +120,9 @@ internal fun SyncSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                 }
                 DeviceList(ui, service)
             }
-            Pill(
+            PlButton(
                 "Настройки",
-                kind = PillKind.Tonal,
+                kind = ButtonKind.Secondary,
                 fillWidth = true,
                 onClick = {
                     onDismiss()
@@ -155,7 +155,7 @@ private fun StatusLine(text: String, action: String, onAction: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         PlText(text, PlType.bodyStrong, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        Pill(action, kind = PillKind.Tonal, height = 36.dp, onClick = onAction)
+        PlButton(action, kind = ButtonKind.Secondary, height = 36.dp, onClick = onAction)
     }
 }
 
@@ -192,7 +192,7 @@ private fun DeviceRow(device: VisibleDevice, enabled: Boolean, onConnect: () -> 
             )
         }
         Spacer(Modifier.width(12.dp))
-        Pill("Подключить", height = 36.dp, enabled = enabled, onClick = onConnect)
+        PlButton("Подключить", height = 36.dp, enabled = enabled, onClick = onConnect)
     }
 }
 
@@ -259,12 +259,12 @@ internal fun SyncPairingDialog() {
             }
             DialogButtons(gap = 12.dp) {
                 if (!waiting) {
-                    Pill("Коды совпадают", onClick = {
+                    PlButton("Коды совпадают", onClick = {
                         waiting = true
                         service.decide(true)
                     })
                 }
-                Pill("Отмена", kind = PillKind.Outline, onClick = cancel)
+                PlButton("Отмена", kind = ButtonKind.Secondary, onClick = cancel)
             }
         }
     }
@@ -340,7 +340,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
             ) {
                 PlText("Задержка звука на этом устройстве", PlType.secondaryStrong)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Pill("−10", kind = PillKind.Tonal, height = 36.dp, onClick = {
+                    PlButton("−10", kind = ButtonKind.Secondary, height = 36.dp, onClick = {
                         Prefs.changeSyncDelay(Prefs.syncDelayMs - 10)
                     })
                     PlText(
@@ -349,7 +349,7 @@ fun SyncSettingsScreen(onBack: () -> Unit) {
                         modifier = Modifier.weight(1f),
                         textAlign = TextAlign.Center,
                     )
-                    Pill("+10", kind = PillKind.Tonal, height = 36.dp, onClick = {
+                    PlButton("+10", kind = ButtonKind.Secondary, height = 36.dp, onClick = {
                         Prefs.changeSyncDelay(Prefs.syncDelayMs + 10)
                     })
                 }
@@ -413,7 +413,7 @@ private fun PairedRow(device: PairedDevice, onForget: () -> Unit) {
             PlText(osTitle(device.os), PlType.caption, Pl.text3)
         }
         Spacer(Modifier.width(12.dp))
-        Pill("Забыть", kind = PillKind.Danger, height = 36.dp, onClick = onForget)
+        PlButton("Забыть", kind = ButtonKind.Danger, height = 36.dp, onClick = onForget)
     }
 }
 
@@ -426,7 +426,7 @@ private fun AddressConnect(service: SyncService, ui: SyncUi) {
         service.connectAddress(text)
     }
     TextBox(text, { text = it }, "192.168.1.5:47800", KeyboardActions(onDone = { connect() }))
-    Pill(
+    PlButton(
         "Подключить",
         fillWidth = true,
         enabled = text.isNotBlank() && ui.link == LinkState.Idle,

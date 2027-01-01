@@ -126,9 +126,9 @@ fun EqualizerScreen(onBack: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-            Pill(
+            PlButton(
                 "Сбросить",
-                kind = PillKind.Tonal,
+                kind = ButtonKind.Secondary,
                 height = 44.dp,
                 enabled = !state.isFlat(),
                 onClick = { Prefs.changeEq(Prefs.eq.reset(), save = true) },
@@ -201,7 +201,7 @@ private fun PresetChip(title: String, selected: Boolean, onClick: () -> Unit, on
         Modifier
             .height(36.dp)
             .clip(CircleShape)
-            .background(if (selected) Pl.accent else Pl.surface3, CircleShape),
+            .background(if (selected) Pl.accentFill else Pl.surface3, CircleShape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

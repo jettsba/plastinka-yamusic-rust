@@ -96,7 +96,7 @@ fun LikesTab(library: LibraryUi, model: AppViewModel, player: PlayerController?,
                             PlText("Не удалось загрузить «Мне нравится»", PlType.bodyStrong, textAlign = TextAlign.Center)
                             PlText(library.likesError, PlType.secondary, Pl.text2, textAlign = TextAlign.Center)
                             Spacer(Modifier.height(10.dp))
-                            Pill("Повторить", kind = PillKind.Tonal, onClick = model::retryLikes)
+                            PlButton("Повторить", kind = ButtonKind.Secondary, onClick = model::retryLikes)
                         } else {
                             PlText("В «Мне нравится» пока пусто", PlType.bodyStrong, textAlign = TextAlign.Center)
                             PlText(
@@ -130,7 +130,7 @@ fun LikesTab(library: LibraryUi, model: AppViewModel, player: PlayerController?,
                                 textAlign = TextAlign.Center,
                             )
                             Spacer(Modifier.height(10.dp))
-                            Pill("Сбросить поиск", kind = PillKind.Tonal, onClick = { query = "" })
+                            PlButton("Сбросить поиск", kind = ButtonKind.Secondary, onClick = { query = "" })
                         }
                     }
                 }
@@ -183,7 +183,7 @@ private val LIKED_TILE_DARK = Color(0xFF1A1033)
 /** Плитка с сердцем на градиенте акцента. */
 @Composable
 fun GradientHeart(size: Dp, radius: Dp, icon: Dp, shadow: Boolean = false) {
-    val accent = Pl.accent
+    val accent = Pl.accentFill
     Box(
         Modifier
             .size(size)
@@ -257,17 +257,17 @@ fun TracksHeader(
         if (count > 0) {
             Spacer(Modifier.height(18.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Pill(
+                PlButton(
                     "Слушать",
                     Modifier.weight(1f),
                     fillWidth = true,
                     icon = R.drawable.ic_play_filled,
                     onClick = onPlay,
                 )
-                Pill(
+                PlButton(
                     "Перемешать",
                     Modifier.weight(1f),
-                    kind = PillKind.Outline,
+                    kind = ButtonKind.Secondary,
                     fillWidth = true,
                     icon = R.drawable.ic_shuffle,
                     onClick = onShuffle,
@@ -278,7 +278,7 @@ fun TracksHeader(
     }
 }
 
-/** Круглая кнопка «Скачать всё»: стиль [PillKind.Outline], ширина равна высоте [Pill] (48 dp). */
+/** Круглая кнопка «Скачать всё»: ширина равна высоте [PlButton] (48 dp). */
 @Composable
 private fun DownloadAllButton(onClick: () -> Unit) {
     Box(

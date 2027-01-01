@@ -25,17 +25,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -50,8 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -68,16 +62,12 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -271,7 +261,7 @@ fun MiniPlayer(
                 )
                 .clip(shape)
                 .background(Pl.surface2, shape)
-                .border(1.dp, Pl.edge, shape)
+                .border(1.dp, Pl.border, shape)
                 .clickable(onClick = onOpen),
         ) {
             // Приглушённые столбики за содержимым (макет: нижние 34 dp карточки, цвет 18 %).
@@ -444,7 +434,7 @@ internal fun PlayerControls(
                     ambientColor = Color.Transparent,
                     spotColor = Pl.accent.copy(alpha = Pl.shadowAlpha(0.6f)),
                 ),
-                color = Pl.accent,
+                color = Pl.accentFill,
                 onColor = Pl.onAccent,
             )
             Spacer(Modifier.width(inner))
@@ -818,66 +808,6 @@ private fun ControlIcon(
 
 // ------------------------------------------------------------ нижние листы
 
-/** Ручка листа: 40×4, surface4, как на макете 10 (отступ 10 сверху, 16 снизу до содержимого). */
-@Composable
-internal fun SheetHandle() {
-    Box(
-        Modifier
-            .padding(top = 10.dp, bottom = 16.dp)
-            .size(width = 40.dp, height = 4.dp)
-            .background(Pl.surface4, RoundedCornerShape(2.dp)),
-    )
-}
-
-/**
- * Общий нижний лист: фон `surface1`, затемнение 0,72, скругление 28 сверху,
- * ручка 40×4. Рамку 1 dp рисуем внутри листа, а не через `modifier` листа:
- * `modifier` у `ModalBottomSheet` стоит снаружи модификатора, который сдвигает
- * лист по вертикали, и рамка оставалась бы на месте, а не ехала с листом.
- * Отступ под полосу навигации содержимое ставит само (`navigationBarsPadding`).
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PlBottomSheet(
-    onDismiss: () -> Unit,
-    sheetState: SheetState = rememberModalBottomSheetState(),
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val edge = Pl.edge
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Pl.surface1,
-        shape = shape,
-        scrimColor = Pl.scrim,
-        dragHandle = null,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().drawWithContent {
-                drawContent()
-                // Контур без нижней стороны: содержимое кончается над полосой навигации,
-                // и линия по его низу легла бы поперёк листа. Прямоугольник рисуем выше
-                // листа на радиус, а всё, что ниже содержимого, обрезаем.
-                val stroke = 1.dp.toPx()
-                val radius = 28.dp.toPx()
-                clipRect {
-                    drawRoundRect(
-                        color = edge,
-                        topLeft = Offset(stroke / 2, stroke / 2),
-                        size = Size(size.width - stroke, size.height + radius),
-                        cornerRadius = CornerRadius(radius - stroke / 2),
-                        style = Stroke(stroke),
-                    )
-                }
-            },
-        ) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
-            content()
-        }
-    }
-}
-
 /**
  * «Настройки звука»: то же, что страница «Звук» в настройках (качество и
  * нормализация громкости), в нижнем листе. Смена качества перезапускает
@@ -980,7 +910,6 @@ private fun QueueSheet(
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = if (recent.isEmpty()) 0 else recent.size + 2,
     )
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val context = LocalContext.current
 
     PlBottomSheet(onDismiss, rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -1011,7 +940,7 @@ private fun QueueSheet(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(top = 18.dp, bottom = navBottom + 24.dp),
+                        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp),
                     ) {
                         if (recent.isNotEmpty()) {
                             item(key = "recent-label") {

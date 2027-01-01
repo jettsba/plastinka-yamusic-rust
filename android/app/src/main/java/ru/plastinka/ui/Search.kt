@@ -210,7 +210,7 @@ private fun AllResults(
             }
         }
         if (tracks.isNotEmpty()) {
-            item(key = "h-tracks") { SectionHeader("Треки") { model.selectSearchTab(SearchKind.Track) } }
+            item(key = "h-tracks") { SectionHeader("Треки", "Все", Modifier.padding(top = 18.dp)) { model.selectSearchTab(SearchKind.Track) } }
             val shown = tracks.take(ALL_TRACKS_SHOWN)
             items(shown.size, key = { "t$it:${shown.getOrNull(it)?.id}" }) { index ->
                 shown.getOrNull(index)?.let { track ->
@@ -226,7 +226,7 @@ private fun AllResults(
             }
         }
         if (result.albums.isNotEmpty()) {
-            item(key = "h-albums") { SectionHeader("Альбомы", top = 10.dp, bottom = 8.dp) { model.selectSearchTab(SearchKind.Album) } }
+            item(key = "h-albums") { SectionHeader("Альбомы", "Все", Modifier.padding(top = 10.dp, bottom = 8.dp)) { model.selectSearchTab(SearchKind.Album) } }
             item(key = "albums") {
                 TileRow {
                     items(result.albums, key = { it.id }) { card ->
@@ -242,7 +242,7 @@ private fun AllResults(
             }
         }
         if (result.artists.isNotEmpty()) {
-            item(key = "h-artists") { SectionHeader("Исполнители", top = 10.dp, bottom = 8.dp) { model.selectSearchTab(SearchKind.Artist) } }
+            item(key = "h-artists") { SectionHeader("Исполнители", "Все", Modifier.padding(top = 10.dp, bottom = 8.dp)) { model.selectSearchTab(SearchKind.Artist) } }
             item(key = "artists") {
                 TileRow {
                     items(result.artists, key = { it.id }) { card ->
@@ -252,7 +252,7 @@ private fun AllResults(
             }
         }
         if (result.playlists.isNotEmpty()) {
-            item(key = "h-playlists") { SectionHeader("Плейлисты", top = 10.dp, bottom = 8.dp) { model.selectSearchTab(SearchKind.Playlist) } }
+            item(key = "h-playlists") { SectionHeader("Плейлисты", "Все", Modifier.padding(top = 10.dp, bottom = 8.dp)) { model.selectSearchTab(SearchKind.Playlist) } }
             item(key = "playlists") {
                 TileRow {
                     items(result.playlists, key = { "${it.uid}:${it.kind}" }) { card ->
@@ -334,33 +334,6 @@ internal fun LoadMoreEffect(state: LazyListState, page: Int, onMore: () -> Unit)
             val info = state.layoutInfo
             (info.visibleItemsInfo.lastOrNull()?.index ?: -1) >= info.totalItemsCount - 4
         }.filter { it }.collect { callback() }
-    }
-}
-
-/**
- * Заголовок секции и ссылка «Все» акцентным цветом справа (макет 07). Зона
- * нажатия 36 dp: заголовок 28 dp стоит в ней по центру, поэтому отступы
- * `top`/`bottom` — это зазоры макета минус 4 dp.
- */
-@Composable
-internal fun SectionHeader(
-    title: String,
-    top: Dp = 18.dp,
-    bottom: Dp = 0.dp,
-    link: String = "Все",
-    onAll: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = top, bottom = bottom),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlText(title, PlType.title, modifier = Modifier.weight(1f))
-        Box(
-            Modifier.height(36.dp).clip(CircleShape).clickable(onClick = onAll).padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            PlText(link, PlType.secondaryStrong, Pl.accent)
-        }
     }
 }
 
