@@ -14,6 +14,7 @@ use std::time::Duration;
 use iced::widget::{Space, button, center, column, container, row, stack};
 use iced::{Alignment, Border, Color, Element, Length, Task, mouse};
 
+use super::super::Moment;
 use super::super::anim;
 use super::super::covers::Covers;
 use super::super::icons::{Icon, icon, spinner};
@@ -1833,7 +1834,7 @@ impl Library {
         &self,
         now: Instant,
         window: iced::Size,
-        sidebar: f32,
+        moment: &Moment,
     ) -> Option<Element<'_, App>> {
         let frame = anim::Popover::menu_at(&self.wave.menu, now);
         if !frame.visible() || self.section != Section::Wave || !self.stack.is_empty() {
@@ -1857,7 +1858,8 @@ impl Library {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let (left, top, width, height) = menu_bounds(window, sidebar + self.panel_width / 2.0);
+        let (left, top, width, height) =
+            menu_bounds(window, moment.sidebar + self.panel_width / 2.0, moment.top);
         let room = width - 2.0 * MENU_PAD;
         let mut groups = column![].spacing(16);
         // Занятия — только если список получен.
@@ -1983,13 +1985,13 @@ const WAVE_MENU_WIDTH: f32 = 680.0;
 /// Поле по бокам меню.
 const MENU_PAD: f32 = 16.0;
 const WAVE_MENU_MARGIN: f32 = 10.0;
-const TITLE_BAR: f32 = crate::ui::gate::TITLE_BAR_HEIGHT;
 
-fn menu_bounds(window: iced::Size, center: f32) -> (f32, f32, f32, f32) {
+/// `page_top` — отступ страницы от верха окна.
+fn menu_bounds(window: iced::Size, center: f32, page_top: f32) -> (f32, f32, f32, f32) {
     let margin = WAVE_MENU_MARGIN;
     let width = (window.width - 2.0 * margin).clamp(1.0, WAVE_MENU_WIDTH);
     let left = (center - width / 2.0).clamp(margin, (window.width - width - margin).max(margin));
-    let top = TITLE_BAR + HEAD_INSET + HEAD_HEIGHT + margin;
+    let top = page_top + HEAD_INSET + HEAD_HEIGHT + margin;
     // При большом масштабе оставляем место хотя бы для одной строки выбора.
     let room = (window.height - top - margin).max(1.0);
     let height = (room - super::PLAYER_HEIGHT).max(228.0).min(room);
@@ -2355,11 +2357,11 @@ mod tests {
 
     #[test]
     fn menu_opens_below_source_and_fits_zoomed_window() {
-        let (x, y, w, h) = menu_bounds(iced::Size::new(1280.0, 800.0), 752.0);
+        let (x, y, w, h) = menu_bounds(iced::Size::new(1280.0, 800.0), 752.0, 28.0);
         assert_eq!(x + w / 2.0, 752.0);
-        assert!(y > TITLE_BAR + HEAD_INSET + HEAD_HEIGHT);
+        assert!(y > 28.0 + HEAD_INSET + HEAD_HEIGHT);
         assert!(y + h < 800.0 - super::super::PLAYER_HEIGHT);
-        let (x, y, w, h) = menu_bounds(iced::Size::new(480.0, 300.0), 350.0);
+        let (x, y, w, h) = menu_bounds(iced::Size::new(480.0, 300.0), 350.0, 28.0);
         assert!(x >= 0.0 && x + w <= 480.0);
         assert!(y + h <= 300.0 && h >= 190.0);
     }

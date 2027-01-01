@@ -31,9 +31,23 @@ struct Toggle<'a> {
 
 struct State {
     on: bool,
+    /// По этому переключателю нажали: ждём новое положение.
+    pressed: bool,
     /// Когда ручка тронулась с места.
     moved: Option<Instant>,
     hovered: bool,
+}
+
+impl State {
+    /// Новое положение. Ручка едет только после своего нажатия: при смене
+    /// раздела iced отдаёт это же состояние другому переключателю, и без
+    /// проверки он «переключался» бы сам при открытии страницы.
+    fn sync(&mut self, on: bool, now: Instant) {
+        if self.on != on {
+            self.on = on;
+            self.moved = std::mem::take(&mut self.pressed).then_some(now);
+        }
+    }
 }
 
 /// Левый край ручки на доле пути `share`: пружина перелетает за единицу, но из
@@ -51,17 +65,16 @@ impl Widget<App, Theme, iced::Renderer> for Toggle<'_> {
     fn state(&self) -> tree::State {
         tree::State::new(State {
             on: self.on,
+            pressed: false,
             moved: None,
             hovered: false,
         })
     }
 
     fn diff(&self, tree: &mut Tree) {
-        let state = tree.state.downcast_mut::<State>();
-        if state.on != self.on {
-            state.on = self.on;
-            state.moved = Some(Instant::now());
-        }
+        tree.state
+            .downcast_mut::<State>()
+            .sync(self.on, Instant::now());
     }
 
     fn size(&self) -> Size<Length> {
@@ -95,6 +108,7 @@ impl Widget<App, Theme, iced::Renderer> for Toggle<'_> {
                 if let Some(on_toggle) = &self.on_toggle
                     && cursor.is_over(layout.bounds())
                 {
+                    state.pressed = true;
                     shell.publish(on_toggle(!self.on));
                     shell.capture_event();
                 }
@@ -190,6 +204,25 @@ impl Widget<App, Theme, iced::Renderer> for Toggle<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slides_only_after_its_own_press() {
+        let now = Instant::now();
+        let mut state = State {
+            on: false,
+            pressed: false,
+            moved: None,
+            hovered: false,
+        };
+        // Другая страница с другим значением: сразу на месте.
+        state.sync(true, now);
+        assert!(state.on && state.moved.is_none());
+        // Своё нажатие: едет.
+        state.pressed = true;
+        state.sync(false, now);
+        assert!(!state.on && !state.pressed);
+        assert_eq!(state.moved, Some(now));
+    }
 
     #[test]
     fn knob_rests_at_the_edges_and_stays_on_the_track() {

@@ -31,7 +31,7 @@ use crate::texts::{plural, sentence};
 use crate::ui::covers::Covers;
 use crate::ui::icons::Icon;
 use crate::ui::settings::Entry;
-use crate::ui::settings::controls::{nested, segments, setting_row, sub_row, switch};
+use crate::ui::settings::controls::{nested, segments, setting_row, sub_row, switch, switch_if};
 use crate::ui::theme::{self, Style};
 use crate::ui::widgets::{self, Kind, Size as ButtonSize};
 use crate::ui::{Dialog, Failure, FailureKind, anim};
@@ -1170,29 +1170,20 @@ impl Library {
                     change(settings, |s, on| s.listen_timer = on),
                 ),
             ));
-            if settings.listen_timer {
-                rows = rows.push(self.listen_period_row());
-                rows = rows.push(sub_row(
-                    "Секунды",
-                    "Показывать секунды в таймере".to_owned(),
-                    switch(
-                        settings.listen_seconds,
-                        change(settings, |s, on| s.listen_seconds = on),
-                    ),
-                ));
-            }
-            if settings.listen_timer || settings.listen_streak {
-                rows = rows.push(sub_row(
-                    "Подписи",
-                    "«За день:», «Дней подряд:»".to_owned(),
-                    switch(
-                        settings.listen_label,
-                        change(settings, |s, on| s.listen_label = on),
-                    ),
-                ));
-            }
+            // Зависимые строки не прячем, а гасим: иначе список прыгал бы под
+            // курсором при каждом переключении.
+            rows = rows.push(self.listen_period_row());
             rows = rows.push(sub_row(
-                "Серия дней подряд",
+                "Секунды",
+                "Показывать секунды в таймере".to_owned(),
+                switch_if(
+                    settings.listen_seconds,
+                    settings.listen_timer,
+                    change(settings, |s, on| s.listen_seconds = on),
+                ),
+            ));
+            rows = rows.push(sub_row(
+                "Серия дней в заголовке",
                 "Сколько дней подряд вы открывали приложение. Пропущенный день обнуляет серию; если скрыть её здесь, счёт не сбрасывается"
                     .to_owned(),
                 switch(
@@ -1200,17 +1191,25 @@ impl Library {
                     change(settings, |s, on| s.listen_streak = on),
                 ),
             ));
-            if settings.listen_streak {
-                rows = rows.push(sub_row(
-                    "Огонёк вместо текста",
-                    "В заголовке окна серия показывается огоньком с числом вместо текста «Дней подряд». Цвет меняется на 10, 50, 100 днях и на каждой следующей сотне; нажатие открывает «Статистику»"
-                        .to_owned(),
-                    switch(
-                        settings.listen_flame_title,
-                        change(settings, |s, on| s.listen_flame_title = on),
-                    ),
-                ));
-            }
+            rows = rows.push(sub_row(
+                "Огонёк вместо текста",
+                "В заголовке окна серия показывается огоньком с числом вместо текста «Дней подряд». Цвет меняется на 10, 50, 100 днях и на каждой следующей сотне; нажатие открывает «Статистику»"
+                    .to_owned(),
+                switch_if(
+                    settings.listen_flame_title,
+                    settings.listen_streak,
+                    change(settings, |s, on| s.listen_flame_title = on),
+                ),
+            ));
+            rows = rows.push(sub_row(
+                "Подписи",
+                "«За день:», «Дней подряд:»".to_owned(),
+                switch_if(
+                    settings.listen_label,
+                    settings.title_shown(),
+                    change(settings, |s, on| s.listen_label = on),
+                ),
+            ));
             rows = rows.push(sub_row(
                 "Пункт «Статистика» в меню",
                 "Экран со временем по периодам и серией".to_owned(),
@@ -1271,10 +1270,13 @@ impl Library {
                 .map(|period| (period, period.short())),
             self.plugins.listen_period,
             move |period| {
-                Some(App::SetPlugins(PluginSettings {
-                    listen_period: period,
-                    ..base.clone()
-                }))
+                // Без таймера выбор виден, но нажать нельзя.
+                base.listen_timer.then(|| {
+                    App::SetPlugins(PluginSettings {
+                        listen_period: period,
+                        ..base.clone()
+                    })
+                })
             },
         );
         nested(

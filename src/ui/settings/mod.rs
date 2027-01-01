@@ -846,6 +846,7 @@ mod tests {
             timeline_top: true,
             auto_update: true,
             close_to_tray: false,
+            tray_icon: false,
             history_sync: false,
             quality: AudioQuality::Low,
             normalize: true,

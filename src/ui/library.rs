@@ -131,7 +131,7 @@ const NAV_RADIUS: f32 = widgets::RADIUS_M;
 /// Острова — страница, панель справа от неё и плеер — лежат на базе окна с
 /// промежутком между ними.
 const PAGE_RADIUS: f32 = widgets::RADIUS_XL;
-const PAGE_GAP: f32 = 8.0;
+pub(super) const PAGE_GAP: f32 = 8.0;
 const TOGGLE: f32 = 32.0;
 /// Уже этой ширины меню показывает только иконки (пока сворачивается).
 const SIDEBAR_ICONS_BELOW: f32 = 150.0;
@@ -2586,7 +2586,7 @@ impl Library {
             container(page)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(Padding::default().right(PAGE_GAP)),
+                .padding(Padding::default().top(moment.top).right(PAGE_GAP)),
             self.player_bar(
                 covers,
                 compact,
@@ -2599,7 +2599,9 @@ impl Library {
         ]
         .width(Length::Fill);
         row![
-            self.sidebar(moment.sidebar, self.pixel_scale(prefs), moment.now),
+            // Над меню — полоса заголовка (в macOS с кнопками окна).
+            container(self.sidebar(moment.sidebar, self.pixel_scale(prefs), moment.now))
+                .padding(Padding::default().top(gate::TITLE_BAR_HEIGHT)),
             right
         ]
         .height(Length::Fill)
