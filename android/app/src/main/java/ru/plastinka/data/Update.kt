@@ -52,9 +52,14 @@ fun updateLatestPage(): String = "https://github.com/$UPDATE_REPO/releases/lates
  * Ошибка проверки или скачивания с готовым текстом для пользователя. [network] — адрес не ответил
  * (сбой сети или таймаут), а не вернул ошибку: если не ответили все адреса, текст заменяется
  * на [UpdateTexts.UNREACHABLE] ([unreachable]). [local] — сбой у нас (место, запись, размер), другой адрес не поможет.
+ * [notFound] — адрес ответил 404: при проверке файла релиза это значит «файла нет», а не сбой.
  */
-class UpdateException(message: String, val network: Boolean = false, val local: Boolean = false) :
-    Exception(message)
+class UpdateException(
+    message: String,
+    val network: Boolean = false,
+    val local: Boolean = false,
+    val notFound: Boolean = false,
+) : Exception(message)
 
 /** Тексты ошибок (как на десктопе, где применимо к телефону). */
 object UpdateTexts {
@@ -133,8 +138,8 @@ data class UpdatePackage(
     val tag: String = "",
 )
 
-/** Найденное обновление. Без [apk] — только страница релиза. */
-data class UpdateAvailable(val version: String, val pageUrl: String, val apk: UpdatePackage?)
+/** Найденное обновление: релиз, в котором есть что поставить на телефон. */
+data class UpdateAvailable(val version: String, val pageUrl: String, val apk: UpdatePackage)
 
 sealed interface Check {
     /** Новее ничего нет; внутри — версия этой сборки. */
@@ -293,20 +298,41 @@ fun urlAllowed(url: String): Boolean {
     return parsed.scheme == "https" && hostAllowed(parsed.host)
 }
 
-/** Решает, есть ли обновление и что можно скачать. */
+/**
+ * Решает, есть ли обновление. Релиз без APK или его `.sha256` (только для ПК) телефону
+ * предлагать нечего: это «новее ничего нет».
+ */
 fun evaluate(release: Release, current: String): Check {
     if (release.draft || release.prerelease || !isNewer(current, release.tag)) return Check.UpToDate(current)
     val page = if (urlAllowed(release.htmlUrl)) release.htmlUrl else updateLatestPage()
-    val apk = pickApk(release)
+    val apk = pickApk(release) ?: return Check.UpToDate(current)
     return Check.Available(UpdateAvailable(cleanVersion(release.tag), page, apk))
 }
 
-/** APK и его `.sha256`; нет любого из двух (или адрес не наш) — `null`, останется страница релиза. */
+/** APK и его `.sha256`; нет любого из двух (или адрес не наш) — `null`. */
 fun pickApk(release: Release): UpdatePackage? {
     fun find(name: String) = release.assets.firstOrNull { it.name == name && urlAllowed(it.url) }
     val apk = find(UPDATE_APK_NAME) ?: return null
     val sum = find("$UPDATE_APK_NAME.sha256") ?: return null
     return UpdatePackage(apk.name, apk.url, sum.url, apk.size, release.tag)
+}
+
+/**
+ * Для релиза, собранного по одному тегу ([releaseByTag]): адреса в нём угаданы по имени, а
+ * самих файлов может не быть (релиз только для ПК). Если тег новее [current], [probe] запрашивает
+ * `.sha256`; ответ 404 оставляет релиз без файлов. Прочие ошибки летят дальше: молчащая сеть
+ * не значит «обновлений нет».
+ */
+suspend fun confirmApk(release: Release, current: String, probe: suspend (UpdatePackage) -> Unit): Release {
+    if (!isNewer(current, release.tag)) return release
+    val pkg = pickApk(release) ?: return release
+    return try {
+        probe(pkg)
+        release
+    } catch (e: UpdateException) {
+        if (!e.notFound) throw e
+        release.copy(assets = emptyList())
+    }
 }
 
 /** Пора ли делать автопроверку: прошло 6 часов; метка из будущего (сбились часы) — тоже пора. */
@@ -381,6 +407,5 @@ fun UpdateState.finishCheck(result: Result<Check>, manual: Boolean): Pair<Update
 /** Кнопка «Скачать и установить»: что скачивать. `null` — скачивать нечего. */
 fun UpdateState.startDownload(): UpdateState.Downloading? {
     val found = (this as? UpdateState.Available)?.found ?: return null
-    if (found.apk == null) return null
     return UpdateState.Downloading(found, 0, found.apk.size)
 }

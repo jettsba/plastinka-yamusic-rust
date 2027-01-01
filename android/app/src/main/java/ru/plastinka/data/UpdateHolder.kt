@@ -151,13 +151,19 @@ object UpdateHolder {
             tagFromPage(response.request.url.toString())?.let(::releaseByTag)
                 ?: throw UpdateException(UpdateTexts.NOT_FOUND)
         }
-    }
+    }.let { confirmed(it) }
 
     /** Сайт проекта: в `latest.json` только тег, остальное известно по нему. */
     private suspend fun releaseFromMirror(): Release {
         val bytes = fetch(updateMirrorUrl(), "application/json", UPDATE_API_LIMIT)
         val tag = parseRelease(String(bytes, Charsets.UTF_8))?.tag
-        return tag?.let(::releaseByTag) ?: throw UpdateException(UpdateTexts.BAD_RESPONSE)
+        val release = tag?.let(::releaseByTag) ?: throw UpdateException(UpdateTexts.BAD_RESPONSE)
+        return confirmed(release)
+    }
+
+    /** Перед тем как предложить релиз по тегу, убеждаемся, что APK в нём есть (по `.sha256`). */
+    private suspend fun confirmed(release: Release): Release = confirmApk(release, installedVersion) { pkg ->
+        fetchSmall(pkg, pkg.shaUrl, "${pkg.name}.sha256", UPDATE_SHA_LIMIT)
     }
 
     // --------------------------------------------------------------- сеть
@@ -240,6 +246,7 @@ object UpdateHolder {
                         403, 429 -> UpdateTexts.RATE_LIMITED
                         else -> UpdateTexts.http(code)
                     },
+                    notFound = code == 404,
                 )
             }
             return response
@@ -294,7 +301,7 @@ object UpdateHolder {
         val context = appContext ?: return
         val start = _state.value.startDownload() ?: return
         val found = start.found
-        val pkg = found.apk ?: return
+        val pkg = found.apk
         _state.value = start
         job = scope.launch {
             val folder = dir(context)

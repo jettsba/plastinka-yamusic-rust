@@ -83,24 +83,64 @@ class UpdateTest {
     }
 
     @Test
-    fun missingFileOrChecksumGivesLinkOnly() {
+    fun releaseWithoutApkOrChecksumIsNotAnUpdate() {
         val noSum = """{"tag_name":"v1.0.2","assets":[{"name":"plastinka-android.apk","browser_download_url":"$apk"}]}"""
         val noApk = """{"tag_name":"v1.0.2","assets":[{"name":"plastinka-android.apk.sha256","browser_download_url":"$sum"}]}"""
         for (json in listOf(noSum, noApk, """{"tag_name":"v1.0.2"}""")) {
-            val found = (evaluate(release(json), "1.0.1") as Check.Available).found
-            assertNull(json, found.apk)
-            // Нет html_url: ссылка на последний релиз.
-            assertEquals(updateLatestPage(), found.pageUrl)
+            assertEquals(json, Check.UpToDate("1.0.1"), evaluate(release(json), "1.0.1"))
         }
+        val both = """{"tag_name":"v1.0.2","assets":[{"name":"plastinka-android.apk","browser_download_url":"$apk"},
+            {"name":"plastinka-android.apk.sha256","browser_download_url":"$sum"}]}"""
+        val found = (evaluate(release(both), "1.0.1") as Check.Available).found
+        assertEquals(apk, found.apk.url)
+        // Нет html_url: ссылка на последний релиз.
+        assertEquals(updateLatestPage(), found.pageUrl)
     }
 
     @Test
     fun foreignHostsAreRejected() {
         val foreign = sample.replace("https://github.com/o/r/releases/download", "https://evil.example/o/r")
-        val found = (evaluate(release(foreign), "1.0.1") as Check.Available).found
-        assertNull(found.apk)
+        assertTrue(evaluate(release(foreign), "1.0.1") is Check.UpToDate)
         val page = sample.replace("\"html_url\":\"https://github.com/o/r/releases/tag/v1.0.2\"", "\"html_url\":\"https://evil.example/x\"")
         assertEquals(updateLatestPage(), (evaluate(release(page), "1.0.1") as Check.Available).found.pageUrl)
+    }
+
+    // ------------------------------------------- релиз по тегу: есть ли файлы
+
+    @Test
+    fun taggedReleaseWithApkStaysAvailable() = runBlocking {
+        var asked: String? = null
+        val rel = confirmApk(releaseByTag("v1.0.2")!!, "1.0.1") { asked = it.shaUrl }
+        assertTrue(asked!!.endsWith("/v1.0.2/plastinka-android.apk.sha256"))
+        assertTrue(evaluate(rel, "1.0.1") is Check.Available)
+    }
+
+    @Test
+    fun taggedReleaseWithoutFileIsUpToDate() = runBlocking {
+        val rel = confirmApk(releaseByTag("v1.0.2")!!, "1.0.1") {
+            throw UpdateException(UpdateTexts.NOT_FOUND, notFound = true)
+        }
+        assertEquals(Check.UpToDate("1.0.1"), evaluate(rel, "1.0.1"))
+    }
+
+    @Test
+    fun networkErrorIsNotAnAbsentFile() = runBlocking {
+        val error = try {
+            confirmApk(releaseByTag("v1.0.2")!!, "1.0.1") {
+                throw UpdateException(UpdateTexts.UNREACHABLE, network = true)
+            }
+            null
+        } catch (e: UpdateException) {
+            e
+        }
+        assertEquals(UpdateTexts.UNREACHABLE, error?.message)
+    }
+
+    @Test
+    fun oldTaggedReleaseIsNotProbed() = runBlocking {
+        var probed = false
+        confirmApk(releaseByTag("v1.0.2")!!, "1.0.2") { probed = true }
+        assertFalse(probed)
     }
 
     @Test
@@ -202,7 +242,6 @@ class UpdateTest {
         assertEquals(48_000_000L, down.total)
         assertTrue(down.busy)
         assertNull(UpdateState.Idle.startDownload())
-        assertNull(UpdateState.Available(found.copy(apk = null)).startDownload())
     }
 
     @Test
@@ -243,7 +282,7 @@ class UpdateTest {
         assertEquals("https://github.com/$UPDATE_REPO/releases/tag/v1.0.2", rel.htmlUrl)
         val found = (evaluate(rel, "1.0.1") as Check.Available).found
         assertEquals("1.0.2", found.version)
-        val pkg = found.apk!!
+        val pkg = found.apk
         assertEquals("https://github.com/$UPDATE_REPO/releases/download/v1.0.2/plastinka-android.apk", pkg.url)
         assertEquals("${pkg.url}.sha256", pkg.shaUrl)
         assertEquals("v1.0.2", pkg.tag)

@@ -81,7 +81,7 @@ data class WaveSettings(
     }
 
     companion object {
-        /** Сколько занятий берём из списка станций. */
+        /** Сколько занятий берём из ответа. */
         private const val MAX_ACTIVITIES = 60
 
         /** Длина названия занятия: длиннее на чипе не нужно. */
@@ -118,14 +118,17 @@ data class WaveSettings(
         }
 
         /**
-         * Занятия из ответа `GET /rotor/stations/list`: станции типа `activity`.
-         * Непонятный элемент пропускается, повторы отбрасываются. Ответ не того вида — `null`.
+         * Занятия из ответа `GET /rotor/wave/settings`: станции типа `activity` в
+         * `result.blocks[].items[]`, в порядке сервиса (как `parse_activities` на десктопе).
+         * Непонятный элемент пропускается, повторы отбрасываются. Нет `result.blocks` — `null`:
+         * это не пустой список, а ответ не того вида.
          */
         fun parseActivities(envelope: JsonObject): List<WaveActivity>? {
-            val items = envelope["result"] as? JsonArray ?: return null
+            val blocks = (envelope["result"] as? JsonObject)?.get("blocks") as? JsonArray ?: return null
+            val items = blocks.flatMap { (it as? JsonObject)?.get("items") as? JsonArray ?: emptyList() }
             val out = ArrayList<WaveActivity>()
             for (item in items) {
-                val station = (item as? JsonObject)?.get("station") as? JsonObject ?: continue
+                val station = item as? JsonObject ?: continue
                 val id = station["id"] as? JsonObject
                 val kind = text(id?.get("type"))
                 val tag = text(id?.get("tag"))

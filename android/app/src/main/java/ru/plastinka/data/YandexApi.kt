@@ -613,9 +613,9 @@ class YandexApi(private val http: OkHttpClient) {
         parseBatch(text, null) ?: throw IllegalStateException("волна не началась")
     }
 
-    /** Занятия для настроек волны: станции типа `activity` из `GET /rotor/stations/list`. */
+    /** Занятия для настроек волны: станции типа `activity` из `GET /rotor/wave/settings`. */
     suspend fun waveActivities(token: String): List<WaveActivity> = withContext(Dispatchers.IO) {
-        val obj = get(token, "$API_BASE/rotor/stations/list?language=ru")
+        val obj = get(token, "$API_BASE/rotor/wave/settings?language=ru")
         WaveSettings.parseActivities(obj) ?: throw IllegalStateException("неожиданный ответ")
     }
 

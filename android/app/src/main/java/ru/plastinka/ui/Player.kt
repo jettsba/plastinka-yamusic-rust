@@ -127,11 +127,10 @@ fun rememberProgress(player: PlayerController?, track: Track?): State<Progress> 
 
 /**
  * Цвет VibeColorizer под играющий трек при любом источнике (волна, «Мне
- * нравится», альбом, плейлист, поиск, очередь). У трека волны цвет из ответа
- * сервиса, иначе средний цвет большой обложки; окраска выключена в настройках —
- * акцент темы. Красит фон, кольца и подпись экрана «Моя волна» и спектр под
- * плеером: кнопки, перемотка, сердце и выбранные значки всегда цвета акцента
- * ([Pl.accent]), как на десктопе. Смена цвета плавная, 300 мс.
+ * нравится», альбом, плейлист, поиск, очередь): преобладающий цвет обложки, а у
+ * чёрно-белой — цвет из ответа волны. Окраска выключена в настройках — акцент темы.
+ * Красит фон «Моей волны» и спектр под плеером; кнопки, дорожка, сердце и выбранные
+ * значки всегда цвета акцента ([Pl.accent]), как на десктопе. Смена цвета плавная, 300 мс.
  */
 @Composable
 fun rememberTint(queue: QueueHolder.State, track: Track?): Color {
@@ -139,9 +138,8 @@ fun rememberTint(queue: QueueHolder.State, track: Track?): Color {
     val enabled = Prefs.vibeColorizer && track != null
     // Цвет из ответа волны есть только у треков самой волны.
     val own = if (enabled && queue.isWave) track?.vibe else null
-    // Обложку считаем, только если окраска включена и своего цвета у трека нет.
-    val coverUrl = track?.coverUrl("600x600")?.takeIf { enabled && !Vibe.hasOwnColor(own) }
-    val cover by rememberCoverColor(coverUrl)
+    val coverUrl = track?.coverUrl("600x600")?.takeIf { enabled }
+    val cover by rememberCoverDominant(coverUrl)
     val target = if (enabled) Vibe.pick(own, cover, accent) else accent
     val tint by animateColorAsState(target, tween(300), label = "tint")
     return tint
