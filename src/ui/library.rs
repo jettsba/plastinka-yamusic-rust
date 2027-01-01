@@ -75,6 +75,7 @@ use crate::player::eq::{EqSettings, EqState};
 use crate::player::{self as audio, Command, PlayError, Sound};
 use crate::plugins::PluginSettings;
 use crate::plugins::fckcensor::{Censor, Decision};
+use crate::plugins::local_likes::{self, LocalLikes};
 use crate::plugins::restored::own_track;
 use crate::plugins::slopless::Slop;
 use crate::relink::Relinks;
@@ -486,6 +487,9 @@ pub enum Message {
     PlayHistoryItem(usize, usize, usize),
     /// Прослушивания прошлых запусков прочитаны с диска.
     LocalPlaysLoaded(Vec<history::LocalPlay>),
+    /// Сердца треков из списка FckCensor: прочитаны, записаны.
+    LocalLikesLoaded(Result<LocalLikes, String>),
+    LocalLikesSaved(Result<(), String>),
     /// Последняя очередь прочитана с диска (`None` — снимка нет).
     QueueLoaded(Option<Box<queue_store::Snapshot>>),
     /// YandexMusicTime: файл прочитан, тик, запись закончилась.
@@ -688,6 +692,9 @@ pub struct Library {
     /// Файл прослушиваний (`None` — тестовые хуки или нет каталога кэша) и
     /// прочитан ли он: до этого не пишем, иначе затрём прошлые запуски.
     plays_file: Option<std::path::PathBuf>,
+    /// Сердца треков из списка FckCensor. `None` — файл ещё не прочитан или
+    /// не читается: тогда и не пишем.
+    local_likes: Option<Arc<LocalLikes>>,
     plays_restored: bool,
     /// Файл последней очереди (`None` — тестовые хуки или нет каталога кэша)
     /// и что в него записано последним.
@@ -999,6 +1006,7 @@ impl Library {
             history_serial: 0,
             local_plays: history::LocalPlays::default(),
             plays_file: history_store::system_path(),
+            local_likes: None,
             plays_restored: false,
             queue_file: queue_store::system_path(),
             queue_saved: None,
@@ -1020,6 +1028,11 @@ impl Library {
             history_store::load_in_background(library.plays_file.clone()),
             Message::LocalPlaysLoaded,
         );
+        // Сердца треков, которых нет в Яндексе, — с диска, в фоне.
+        let local_likes = Task::perform(
+            local_likes::load(local_likes::system_path()),
+            Message::LocalLikesLoaded,
+        );
         // Последняя очередь — с диска, в фоне: встанет на паузу.
         let queue = Task::perform(
             queue_store::load_in_background(library.queue_file.clone()),
@@ -1039,7 +1052,16 @@ impl Library {
         (
             library,
             Task::batch([
-                task, plugins, history, restored, queue, stations, avatar, relinks, listen,
+                task,
+                plugins,
+                history,
+                restored,
+                local_likes,
+                queue,
+                stations,
+                avatar,
+                relinks,
+                listen,
             ]),
         )
     }
@@ -1431,6 +1453,7 @@ impl Library {
                     self.liked = tracks.iter().map(|track| track.id.clone()).collect();
                     self.likes = Likes::Ready(tracks);
                     self.shown = filter::matching(&self.haystacks, &self.query);
+                    self.insert_local_likes();
                     #[cfg(debug_assertions)]
                     self.tasks.extend(test_start());
                     None
@@ -1538,6 +1561,18 @@ impl Library {
                 let sync = self.hsync_start(history_sync::Reason::Open);
                 return (Task::batch([self.history_load(http), sync]), None);
             }
+            Message::LocalLikesLoaded(Ok(likes)) => {
+                self.local_likes = Some(Arc::new(likes));
+                self.insert_local_likes();
+                None
+            }
+            Message::LocalLikesLoaded(Err(error)) => Some(Effect::Toast(sentence(&format!(
+                "не удалось прочитать local-likes.json: {error}"
+            )))),
+            Message::LocalLikesSaved(Ok(())) => None,
+            Message::LocalLikesSaved(Err(error)) => Some(Effect::Toast(sentence(&format!(
+                "не удалось сохранить «Нравится»: {error}"
+            )))),
             Message::LocalPlaysLoaded(plays) => {
                 self.local_plays_loaded(plays);
                 None
@@ -1729,10 +1764,7 @@ impl Library {
             return (Task::none(), None);
         }
         if own_track(&track.id) {
-            let toast = Effect::Toast(sentence(
-                "этого трека нет в Яндекс Музыке: поставить «Нравится» нельзя",
-            ));
-            return (Task::none(), Some(toast));
+            return self.toggle_local_like(&track);
         }
         let Some(http) = self.http.clone() else {
             let toast = Effect::Toast(sentence("не удалось подготовить сетевое соединение"));
@@ -1758,6 +1790,43 @@ impl Library {
         (task, None)
     }
 
+    /// Сердце трека, которого в Яндексе нет: храним у себя.
+    fn toggle_local_like(&mut self, track: &Track) -> (Task<Message>, Option<Effect>) {
+        let ready = match (&self.likes, &mut self.local_likes) {
+            (Likes::Ready(list), Some(likes)) => Some((list, likes)),
+            _ => None,
+        };
+        let Some((list, likes)) = ready else {
+            let toast = Effect::Toast(sentence("«Мне нравится» ещё не загрузилось"));
+            return (Task::none(), Some(toast));
+        };
+        let target = !self.liked.contains(&track.id);
+        let uid = self.status.account().uid;
+        Arc::make_mut(likes).set(uid, &track.id, target, list);
+        let snapshot = likes.clone();
+        self.set_liked(track, target);
+        let Some(path) = local_likes::system_path() else {
+            return (Task::none(), None);
+        };
+        let save = local_likes::save(path, snapshot, local_likes::next_serial());
+        (Task::perform(save, Message::LocalLikesSaved), None)
+    }
+
+    /// Добавляет в «Мне нравится» сердца, которые храним у себя. Нужны три
+    /// вещи: список Яндекса, список FckCensor и файл; приходят в любом порядке.
+    fn insert_local_likes(&mut self) {
+        let uid = self.status.account().uid;
+        let (Some(list), Some(likes)) = (self.censor_list(), self.local_likes.clone()) else {
+            return;
+        };
+        let Likes::Ready(tracks) = &mut self.likes else {
+            return;
+        };
+        if likes.insert(uid, Arc::make_mut(tracks), |id| list.listed_track(id)) {
+            self.likes_changed();
+        }
+    }
+
     /// Показывает трек лайкнутым или нет: сердца и список «Мне нравится».
     /// Играющая очередь «Мне нравится» держит свой список, но номера в нём
     /// перестают совпадать с экраном, поэтому её отвязываем.
@@ -1767,9 +1836,15 @@ impl Library {
             _ => None,
         };
         let changed = edit_likes(&mut self.liked, list, track, liked);
-        if !changed {
-            return;
+        if changed {
+            self.likes_changed();
         }
+    }
+
+    /// Состав «Мне нравится» изменился: сердца, фильтр, очередь, выделение.
+    fn likes_changed(&mut self) {
+        let ids: Vec<String> = self.tracks().iter().map(|track| track.id.clone()).collect();
+        self.liked.extend(ids);
         self.haystacks = self.tracks().iter().map(filter::haystack).collect();
         self.shown = filter::matching(&self.haystacks, &self.query);
         if let Some(queue) = &mut self.queue
@@ -4446,6 +4521,46 @@ mod tests {
             .flat_map(|(_, ids)| ids)
             .collect();
         assert_eq!(ids, ["2", "1", "9"]);
+    }
+
+    #[test]
+    fn heart_of_a_listed_track_survives_reload() {
+        const LIST: &str = r#"{"sources": [{
+          "tracks": {"600000001000049": {"title": "Круг", "artists": [{"id": 1, "name": "A"}]}},
+          "tracksStorages": [{"urlTemplate": "example.invalid/%%", "trackIds": [600000001000049]}]
+        }]}"#;
+        const OWN: &str = "600000001000049";
+        let mut library = test_library();
+        let list = crate::plugins::fckcensor::parse_list(LIST.as_bytes()).unwrap();
+        let own = list.listed_track(OWN).unwrap();
+        let server = || Arc::new(vec![plain_track("1"), plain_track("2")]);
+        let shown = |library: &Library| -> Vec<String> {
+            let tracks = library.tracks().iter();
+            tracks.map(|track| track.id.clone()).collect()
+        };
+        let _ = library.update(Message::LikesLoaded(Ok(server())), None);
+        // Файл ещё не прочитан: сердце не ставится, иначе запись его затрёт.
+        let _ = library.update(Message::ToggleLike(own.clone()), None);
+        assert!(!library.liked.contains(OWN));
+        let _ = library.update(Message::LocalLikesLoaded(Ok(LocalLikes::default())), None);
+        let _ = library.update(Message::ToggleLike(own.clone()), None);
+        assert_eq!(shown(&library), [OWN, "1", "2"]);
+        // Ответ Яндекса пришёл раньше списка FckCensor.
+        let _ = library.update(Message::LikesLoaded(Ok(server())), None);
+        assert_eq!(shown(&library), ["1", "2"]);
+        let loaded = crate::plugins::fckcensor::Loaded {
+            list: Arc::new(list),
+            fetched: 0,
+            stale: None,
+        };
+        let refreshed = plugins::Msg::CensorRefreshed(Ok(loaded));
+        let _ = library.update(Message::Plugin(refreshed), None);
+        assert_eq!(shown(&library), [OWN, "1", "2"]);
+        assert!(library.liked.contains(OWN));
+        let _ = library.update(Message::ToggleLike(own), None);
+        let _ = library.update(Message::LikesLoaded(Ok(server())), None);
+        assert_eq!(shown(&library), ["1", "2"]);
+        assert!(!library.liked.contains(OWN));
     }
 
     #[test]

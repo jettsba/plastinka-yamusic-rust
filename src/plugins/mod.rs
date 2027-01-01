@@ -17,6 +17,7 @@ pub mod copy_name;
 pub mod fckcensor;
 pub mod listen_heatmap;
 pub mod listen_time;
+pub mod local_likes;
 pub mod restored;
 pub mod slopless;
 pub mod vibe;

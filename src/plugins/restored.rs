@@ -40,7 +40,7 @@ fn count(len: usize) -> Option<u32> {
 
 impl CensorList {
     /// Трек целиком из списка: нужны название, исполнители и звук.
-    fn listed_track(&self, id: &str) -> Option<Track> {
+    pub fn listed_track(&self, id: &str) -> Option<Track> {
         let patch = self.tracks.get(id)?;
         self.urls.get(id)?;
         let album = self

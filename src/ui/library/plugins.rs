@@ -558,12 +558,16 @@ impl Library {
                 if !fresh {
                     self.refresh_censor();
                 }
+                self.insert_local_likes();
                 effect
             }
             Msg::CensorRefreshed(result) => {
                 self.io.censor_refreshing = false;
                 match result {
-                    Ok(loaded) => self.censor.loaded(loaded, None),
+                    Ok(loaded) => {
+                        self.censor.loaded(loaded, None);
+                        self.insert_local_likes();
+                    }
                     Err(error) => self.censor.failed(error),
                 }
                 None
