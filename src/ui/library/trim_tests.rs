@@ -29,7 +29,7 @@ fn track(id: &str) -> Track {
 }
 
 /// Приложение на главном экране, играет второй трек из трёх.
-fn playing_app() -> App {
+pub(super) fn playing_app() -> App {
     let status = api::sample_plus_status();
     let permit = status.playback_permit().unwrap();
     let token = Arc::new(StoredToken {

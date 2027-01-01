@@ -28,6 +28,8 @@ mod track_menu;
 #[cfg(test)]
 mod trim_tests;
 mod wave;
+#[cfg(test)]
+mod window_click_tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -3278,25 +3280,29 @@ impl Library {
         )
         .height(PLAYER_HEIGHT)
         .center_y(PLAYER_HEIGHT);
-        // Спектр — тихим слоем под кнопками.
-        let bar: Element<'a, App> = if visualizer && self.spectrum.moving() {
+        // Спектр — тихим слоем под кнопками. Слой есть всегда, без звука он
+        // пустой: если бы он появлялся вместе со спектром, виджеты плеера
+        // создавались бы заново и нажатая кнопка забывала бы о нажатии. Так
+        // терялся первый щелчок по окну без фокуса: с фокусом оживает спектр.
+        let spectrum: Element<'a, App> = if visualizer && self.spectrum.moving() {
             // Цвет волны: акцент, а с VibeColorizer — цвет трека.
             let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA);
             let radius = if fullscreen { 0.0 } else { widgets::RADIUS_XL };
-            iced::widget::stack![
-                container(visualizer::bars(self.spectrum.levels(), color, radius))
-                    .padding(if fullscreen {
-                        Padding::default().top(14)
-                    } else {
-                        player_padding()
-                    })
-                    .height(PLAYER_HEIGHT),
-                bar
-            ]
-            .into()
+            container(visualizer::bars(self.spectrum.levels(), color, radius))
+                .padding(if fullscreen {
+                    Padding::default().top(14)
+                } else {
+                    player_padding()
+                })
+                .height(PLAYER_HEIGHT)
+                .into()
         } else {
-            bar.into()
+            Space::new()
+                .width(Length::Fill)
+                .height(PLAYER_HEIGHT)
+                .into()
         };
+        let bar: Element<'a, App> = iced::widget::stack![spectrum, bar].into();
         // Подложка с полями не двигает кнопки и область колеса. Громкость
         // и её панель привязаны к тому же правому краю, что и на полном экране.
         let bar = if fullscreen {

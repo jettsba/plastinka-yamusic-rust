@@ -530,7 +530,8 @@ pub enum Message {
     /// Главный экран на виду уже [`trim::STARTUP_AFTER`]: пора отдать память,
     /// нужную только для запуска.
     TrimStartup,
-    /// Развёрнуто ли окно и режим окна — для скругления углов в Linux.
+    /// Развёрнуто ли окно и режим окна: для полос по краям (см.
+    /// `resize_edges`) и скругления углов в Linux.
     Maximized(bool),
     WindowMode(window::Mode),
     DragWindow,
@@ -658,7 +659,8 @@ pub struct App {
     tray: Option<tray::Tray>,
     /// Масштаб экрана ОС (DPI) главного окна.
     dpi: f32,
-    /// Окно развёрнуто или на весь экран: углы прямые (см. `corners`).
+    /// Окно развёрнуто или на весь экран: углы прямые (см. `corners`), за
+    /// края его не тянут.
     maximized: bool,
     fullscreen: bool,
     http: Result<reqwest::Client, String>,
@@ -1274,9 +1276,9 @@ impl App {
                 // не нулевой, iced сам рисовать не перестанет).
                 let minimized =
                     self.with_window(|id| window::is_minimized(id).map(Message::Minimized));
-                // Развёрнутость нужна только для углов: где их скругляет
-                // система, лишних запросов не делаем.
-                if !corners::ENABLED {
+                // У развёрнутого окна нет ни полос для изменения размера, ни
+                // скруглённых углов. В macOS то и другое делает система.
+                if cfg!(target_os = "macos") {
                     return minimized;
                 }
                 return Task::batch([
@@ -3059,9 +3061,14 @@ impl App {
             transitioning,
             Message::Frame,
         ));
-        // В macOS рамка системная и размер меняет сама система: своих полос нет.
+        // В macOS рамка системная и размер меняет сама система: своих полос
+        // нет. Развёрнутое окно за край не тянется: курсор там обычный.
         #[cfg(not(target_os = "macos"))]
-        let layers = layers.push(resize_edges());
+        let layers = if self.maximized || self.fullscreen {
+            layers
+        } else {
+            layers.push(resize_edges())
+        };
         // Скругление углов — поверх всего, мышь не ловит.
         let scale = self.prefs.scale as f32 / 100.0;
         let radius = corners::radius(corners::ENABLED, self.maximized, self.fullscreen, scale);

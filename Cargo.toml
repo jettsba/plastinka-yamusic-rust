@@ -108,7 +108,7 @@ debug = false
 # Исключения с `#[allow(unsafe_code)]`: таймер перетаскивания окна в Windows
 # (src/ui/drag_pulse.rs), подключение к консоли терминала в релизе Windows
 # (`attach_console` в src/main.rs), выбор видеокарты через переменную окружения
-# (src/ui/gpu.rs), обход ошибки winit с двумя мониторами (src/ui/win_dpi.rs) и
+# (src/ui/gpu.rs), обход ошибок winit с окном (src/ui/win_dpi.rs) и
 # отдача системе неиспользуемой памяти (src/ui/trim.rs).
 unsafe_code = "deny"
 
