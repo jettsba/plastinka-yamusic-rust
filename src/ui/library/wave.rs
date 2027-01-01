@@ -52,11 +52,18 @@ const COVER_RADIUS: f32 = widgets::RADIUS_L;
 /// Доля высоты страницы под обложку и место под остальное: ряд с источником,
 /// название, кнопки и подпись «Далее».
 const COVER_SHARE: f32 = 0.43;
-const AROUND_COVER: f32 = 262.0;
-/// Под кнопками: отступ до «Далее» и от неё до качества. На глаз они равны:
-/// у кнопок своё поле вокруг значка.
-const FOOT_TOP: f32 = 4.0;
-const FOOT_GAP: f32 = 16.0;
+const AROUND_COVER: f32 = 272.0;
+/// Отступы между частями экрана, на глаз: от букв до букв и значков, а не от
+/// рамок. Крупный отделяет обложку, подписи и кнопки, [`GAP_FOOT`] — строки
+/// под кнопками, [`GAP_TEXT`] держит исполнителя у названия.
+const GAP: f32 = 32.0;
+const GAP_FOOT: f32 = 24.0;
+const GAP_TEXT: f32 = 16.0;
+/// Пустое место в рамке над и под значком «играть», строкой «Далее» и
+/// плашкой качества.
+const PLAY_INSET: f32 = 13.0;
+const NEXT_INSET: f32 = 5.0;
+const QUALITY_INSET: f32 = 1.0;
 /// Насколько обложка меньше на паузе.
 const COVER_REST: f32 = 0.06;
 /// Подпись выхода из «Моей волны по треку».
@@ -104,9 +111,20 @@ fn cover_side(size: iced::Size) -> f32 {
         .clamp(72.0, COVER)
 }
 
-/// Отступ между частями экрана волны: доля высоты страницы в своих пределах.
-fn breath(height: f32, share: f32, from: f32, to: f32) -> f32 {
-    (height * share).clamp(from, to)
+/// Отступ, который на глаз равен `gap`: пустое место внутри рамок соседей
+/// (`above` и `below`) в него уже входит. В низком окне все отступы ужимаются
+/// вместе, и соотношение между ними остаётся.
+fn breath(height: f32, gap: f32, above: f32, below: f32) -> Space {
+    let air = (height / 660.0).clamp(0.8, 1.0);
+    Space::new().height((gap * air - above - below).max(0.0))
+}
+
+/// Пустое место в строке над заглавными буквами; под ними столько же.
+fn text_inset(style: Style) -> f32 {
+    /// Высота заглавных букв Inter, доля кегля.
+    const CAPS: f32 = 0.727;
+    let (size, line, _) = style.metrics();
+    (line - size * CAPS) / 2.0
 }
 
 /// Сообщения волны.
@@ -1684,25 +1702,16 @@ impl Library {
             Some(theme::line(text, Style::Secondary, theme::text_secondary()).into())
         };
         let next = next.map(|next| container(next).center_y(20).max_width(text_width));
-        let foot = column![]
-            .push(next)
-            .push(quality)
-            .spacing(FOOT_GAP)
-            .align_x(Alignment::Center);
+        let title_style = if narrow {
+            Style::Title
+        } else if size.height < 600.0 {
+            Style::Display
+        } else {
+            Style::Hero
+        };
         // Длинное название прокручивается, как в плеере снизу.
         let title = container(
-            marquee(
-                track.display_title(),
-                if narrow {
-                    Style::Title
-                } else if size.height < 600.0 {
-                    Style::Display
-                } else {
-                    Style::Hero
-                },
-                theme::text_primary(),
-            )
-            .centered(),
+            marquee(track.display_title(), title_style, theme::text_primary()).centered(),
         )
         .width(text_width);
         // Над названием: «Моя волна» или (чужая очередь, волна по треку)
@@ -1740,19 +1749,31 @@ impl Library {
         } else {
             source_pill(self.wave_label(), room, menu)
         };
+        let (title_inset, artist_inset) = (text_inset(title_style), text_inset(Style::Subhead));
+        // Качество стоит под «Далее», а вне волны — сразу под кнопками.
+        let over_quality = if next.is_some() {
+            NEXT_INSET
+        } else {
+            PLAY_INSET
+        };
         let details = center(
             column![
                 art,
-                Space::new().height(breath(size.height, 0.036, 12.0, 26.0)),
+                breath(size.height, GAP, 0.0, title_inset),
                 title,
-                Space::new().height(4),
+                breath(size.height, GAP_TEXT, title_inset, artist_inset),
                 artists,
             ]
             .push(tags)
-            .push(Space::new().height(breath(size.height, 0.024, 6.0, 18.0)))
+            .push(breath(size.height, GAP, artist_inset, PLAY_INSET))
             .push(buttons)
-            .push(Space::new().height(FOOT_TOP))
-            .push(foot)
+            .push(
+                next.is_some()
+                    .then(|| breath(size.height, GAP_FOOT, PLAY_INSET, NEXT_INSET)),
+            )
+            .push(next)
+            .push(breath(size.height, GAP_FOOT, over_quality, QUALITY_INSET))
+            .push(quality)
             .align_x(Alignment::Center),
         );
         // Кнопка не меняет положение из-за высоты обложки и меток трека.
