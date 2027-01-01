@@ -1,11 +1,5 @@
 package ru.plastinka.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -27,13 +22,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlinx.coroutines.delay
 import ru.plastinka.playback.QueueHolder
 import ru.plastinka.playback.currentTrack
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -63,49 +67,58 @@ fun tracksCount(n: Int): String {
     return "$n $word"
 }
 
-/** Три столбика «играет»: качаются, пока звук идёт, на паузе стоят. */
+/** Скорость и сдвиг фазы каждого столбика. */
+private val EQ_WAVES = listOf(2.9 to 0.0, 3.9 to 1.1, 2.4 to 2.3)
+
+/** Высоты столбиков на паузе. */
+private val EQ_PAUSED = listOf(0.6f, 1f, 0.45f)
+
+/** Высота столбика [index] (доля поля) в момент [seconds]. */
+internal fun eqBarHeight(index: Int, seconds: Double): Float {
+    val (speed, phase) = EQ_WAVES.getOrNull(index) ?: return 0f
+    return (0.3 + 0.7 * abs(sin(seconds * speed + phase))).toFloat()
+}
+
+/**
+ * Три столбика «играет» в поле 13×16 по центру квадрата [size]: качаются, пока звук идёт, на
+ * паузе стоят.
+ */
 @Composable
 fun EqBars(size: Dp, color: Color, animated: Boolean, modifier: Modifier = Modifier) {
-    // Две функции: на паузе бесконечной анимации нет вовсе (лишние кадры не рисуются).
-    if (animated) EqBarsMoving(size, color, modifier) else EqBarsStill(size, color, modifier)
-}
-
-@Composable
-private fun EqBarsMoving(size: Dp, color: Color, modifier: Modifier) {
-    val transition = rememberInfiniteTransition(label = "eq")
-    val spec = { ms: Int ->
-        infiniteRepeatable<Float>(tween(ms, easing = LinearEasing), RepeatMode.Reverse)
+    val seconds = remember { mutableDoubleStateOf(0.0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // 30 раз в секунду хватает; на паузе и вне экрана кадры не рисуются вовсе.
+    LaunchedEffect(animated, lifecycle) {
+        if (!animated) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                seconds.doubleValue = System.nanoTime() / 1e9
+                delay(33)
+            }
+        }
     }
-    val a = transition.animateFloat(0.25f, 0.95f, spec(520), label = "eq-a")
-    val b = transition.animateFloat(0.25f, 0.95f, spec(380), label = "eq-b")
-    val c = transition.animateFloat(0.25f, 0.95f, spec(460), label = "eq-c")
-    // Значения читаются только при отрисовке: перекомпозиции каждый кадр нет.
-    Canvas(modifier.size(size)) { drawEqBars(color, a.value, b.value, c.value) }
-}
-
-@Composable
-private fun EqBarsStill(size: Dp, color: Color, modifier: Modifier) {
-    Canvas(modifier.size(size)) { drawEqBars(color, 0.55f, 0.9f, 0.4f) }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEqBars(color: Color, a: Float, b: Float, c: Float) {
-    val s = this.size.minDimension
-    val w = s / 6
-    listOf(a, b, c).forEachIndexed { i, h ->
-        val x = s * 0.14f + i * (w + s * 0.1f)
-        val top = s * (0.84f - h * 0.68f)
-        drawRect(
-            color,
-            topLeft = Offset(x, top),
-            size = Size(w, s * 0.84f - top),
-        )
+    // Время читается только при отрисовке: перекомпозиции на каждом шаге нет.
+    Canvas(modifier.size(size)) {
+        val bar = 3.dp.toPx()
+        val height = 16.dp.toPx()
+        val left = (this.size.width - 13.dp.toPx()) / 2f
+        val bottom = (this.size.height + height) / 2f
+        EQ_PAUSED.forEachIndexed { index, paused ->
+            val h = height * if (animated) eqBarHeight(index, seconds.doubleValue) else paused
+            drawRoundRect(
+                color,
+                topLeft = Offset(left + index * 5.dp.toPx(), bottom - h),
+                size = Size(bar, h),
+                cornerRadius = CornerRadius(bar / 2f),
+            )
+        }
     }
 }
 
 /**
  * Строка трека: высота 64, обложка 48. `current` — трек очереди, `soundOn` —
- * звук идёт (столбики качаются). Недоступный трек нажимается: нажатие
- * решает [playFromList] (копия или подсказка).
+ * звук идёт (столбики качаются). У играющей строки снизу дорожка. Недоступный трек
+ * нажимается: нажатие решает [playFromList] (копия или подсказка).
  */
 @Composable
 fun TrackRow(
@@ -125,107 +138,123 @@ fun TrackRow(
     if (!track.available) LaunchedEffect(track.id) { Relink.current?.want(track) }
     val link = trackLink(track)
     val available = link != RowLink.Gone
+    val playingRow = current && available
     val ai = rememberIsAi(track)
     val links = rememberTrackLinks(track)
-    Row(
+    val numberWidth = if (number != null) 28.dp else 0.dp
+    Box(
         modifier
             .fillMaxWidth()
             .height(64.dp)
-            .clickable(onClick = onClick)
-            .padding(start = 16.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .rowSurface(playingRow)
+            .clickable(onClick = onClick),
     ) {
-        if (number != null) {
-            PlText(
-                number.toString(),
-                PlType.secondary.copy(fontFeatureSettings = "tnum"),
-                Pl.text3,
-                Modifier.width(28.dp),
-                maxLines = 1,
-            )
-        }
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Cover(
-                track.artUrl("100x100"),
-                track.id,
-                48.dp,
-                8.dp,
-                if (available) Modifier else Modifier.alpha(0.4f),
-            )
-            if (current && available) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.6f)),
-                )
-                EqBars(24.dp, Pl.accent, soundOn)
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(
-                track.displayTitle,
-                if (current && available) PlType.bodyStrong else PlType.body,
-                when {
-                    !available -> Pl.textDisabled
-                    current -> Pl.accent
-                    else -> Pl.text
-                },
-                maxLines = 1,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (track.explicit) ExplicitBadge()
-                if (ai) AiTag()
-                if (FckCensor.hasReplacement(track.id)) ReplacedTag()
-                LinkTag(link)
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (number != null) {
                 PlText(
-                    track.artistNames,
-                    PlType.secondary,
-                    if (available) Pl.text2 else Pl.textDisabled,
+                    number.toString(),
+                    PlType.secondary.copy(fontFeatureSettings = "tnum"),
+                    Pl.text3,
+                    Modifier.width(numberWidth),
                     maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false).then(links.artists),
                 )
-                if (caption != null) {
-                    PlText(
-                        "· $caption",
-                        PlType.caption,
-                        Pl.text3,
-                        maxLines = 1,
-                        modifier = Modifier.widthIn(max = 120.dp),
+            }
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Cover(
+                    track.artUrl("100x100"),
+                    track.id,
+                    48.dp,
+                    Radius.cover,
+                    if (available) Modifier else Modifier.alpha(0.4f),
+                )
+                if (playingRow) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(Radius.cover))
+                            .background(Color.Black.copy(alpha = 0.5f)),
                     )
+                    EqBars(24.dp, Color.White, soundOn)
                 }
             }
-        }
-        // Длительность справа от названия (макет: `caption`, text3, tnum, зазор 12 dp до сердца).
-        // Колонка названия сжимается (weight), длительность и кнопки — нет.
-        val durationMs = track.durationMs
-        if (durationMs != null) {
             Spacer(Modifier.width(12.dp))
-            PlText(
-                formatDuration(durationMs),
-                PlType.caption.copy(fontFeatureSettings = "tnum"),
-                if (available) Pl.text3 else Pl.textDisabled,
-                maxLines = 1,
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                PlText(
+                    track.displayTitle,
+                    PlType.bodyMedium,
+                    when {
+                        !available -> Pl.textDisabled
+                        current -> Pl.accentText
+                        else -> Pl.text
+                    },
+                    maxLines = 1,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (track.explicit) ExplicitBadge()
+                    if (ai) AiTag()
+                    if (FckCensor.hasReplacement(track.id)) ReplacedTag()
+                    LinkTag(link)
+                    PlText(
+                        track.artistNames,
+                        PlType.secondary,
+                        if (available) Pl.text2 else Pl.textDisabled,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false).then(links.artists),
+                    )
+                    if (caption != null) {
+                        PlText(
+                            "· $caption",
+                            PlType.caption,
+                            Pl.text3,
+                            maxLines = 1,
+                            modifier = Modifier.widthIn(max = 120.dp),
+                        )
+                    }
+                }
+            }
+            // Длительность справа от названия. Колонка названия сжимается (weight), длительность и кнопки — нет.
+            val durationMs = track.durationMs
+            if (durationMs != null) {
+                Spacer(Modifier.width(12.dp))
+                PlText(
+                    formatDuration(durationMs),
+                    PlType.caption.copy(fontFeatureSettings = "tnum"),
+                    if (available) Pl.text3 else Pl.textDisabled,
+                    maxLines = 1,
+                )
+            }
+            // Сердце тихое: акцент только у играющего, пустое — самое бледное.
+            Spacer(Modifier.width(6.dp))
+            HeartButton(
+                liked,
+                onLike,
+                22.dp,
+                Modifier.size(width = 34.dp, height = 48.dp),
+                tint = when {
+                    !available -> Pl.textDisabled
+                    !liked -> Pl.text3
+                    playingRow -> Pl.accent
+                    else -> Pl.text2
+                },
+            )
+            // «…» есть у каждого трека, в том числе недоступного.
+            TrackMoreButton(
+                track,
+                Modifier.size(width = 32.dp, height = 48.dp),
+                iconSize = 20.dp,
+                tint = if (available) Pl.text3 else Pl.textDisabled,
             )
         }
-        // Зоны нажатия уже, чем в макете по высоте: значки встают с зазором 12 dp
-        // (зона сердца 34 dp при значке 22, зона «…» 32 dp при значке 20).
-        Spacer(Modifier.width(6.dp))
-        HeartButton(
-            liked,
-            onLike,
-            22.dp,
-            Modifier.size(width = 34.dp, height = 48.dp),
-            tint = if (available) null else Pl.textDisabled,
-        )
-        // «…» есть у каждого трека, в том числе недоступного.
-        TrackMoreButton(
-            track,
-            Modifier.size(width = 32.dp, height = 48.dp),
-            iconSize = 20.dp,
-            tint = if (available) Pl.text2 else Pl.textDisabled,
-        )
+        if (playingRow) {
+            // Дорожка от начала названия до поля строки.
+            ThinRail(
+                LocalPlayed.current,
+                Modifier.align(Alignment.BottomStart).padding(start = 70.dp + numberWidth, end = 10.dp, bottom = 3.dp),
+            )
+        }
     }
 }
 
@@ -259,7 +288,7 @@ fun Track.artUrl(size: String): String? =
 fun LinkTag(link: RowLink) {
     when (link) {
         RowLink.Plain -> Unit
-        RowLink.Copy -> RelinkTag("Копия", Pl.accent)
+        RowLink.Copy -> RelinkTag("Копия", Pl.accentText)
         RowLink.Gone -> RelinkTag("Недоступен", Pl.textDisabled)
     }
 }
@@ -302,7 +331,7 @@ fun HeartButton(
     Box(
         modifier
             .size(maxOf(40.dp, size + 12.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(Radius.control))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

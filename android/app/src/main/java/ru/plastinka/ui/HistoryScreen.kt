@@ -5,18 +5,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,49 +83,17 @@ fun HistoryScreen(model: AppViewModel, player: PlayerController?, onBack: () -> 
 
     Column(Modifier.fillMaxSize()) {
         BackBar(onBack)
-        PlText("История", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
+        PageTitle("История")
         val error = server.error
         val nothing = rows.isEmpty() && server.days == null
         val syncError = shared.error?.takeIf { syncOn }
         if (rows.isNotEmpty() && error != null) {
-            Row(
-                Modifier.padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlText(
-                    "Не удалось обновить историю с сервера. $error.",
-                    PlType.secondary,
-                    Pl.text2,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                PlText(
-                    "Повторить",
-                    PlType.secondary,
-                    Pl.accent,
-                    modifier = Modifier.clickable { model.loadHistory() }.padding(vertical = 8.dp),
-                )
-            }
+            StaleNote("Не удалось обновить историю с сервера. $error.") { model.loadHistory() }
         }
         // Тихая подпись о журналах других устройств: серверная ошибка главнее, строка одна.
         if (rows.isNotEmpty() && error == null && syncError != null) {
-            Row(
-                Modifier.padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlText(
-                    "Не удалось обновить историю с других устройств. ${syncError.text}.",
-                    PlType.secondary,
-                    Pl.text2,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                PlText(
-                    "Повторить",
-                    PlType.secondary,
-                    Pl.accent,
-                    modifier = Modifier.clickable { HistorySyncHolder.requestFull() }.padding(vertical = 8.dp),
-                )
+            StaleNote("Не удалось обновить историю с других устройств. ${syncError.text}.") {
+                HistorySyncHolder.requestFull()
             }
         }
         when {
@@ -138,25 +107,17 @@ fun HistoryScreen(model: AppViewModel, player: PlayerController?, onBack: () -> 
             ) {
                 if (rows.isEmpty()) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                        Centered {
-                            PlText("Пока ничего нет", PlType.bodyStrong, textAlign = TextAlign.Center)
-                            PlText(
-                                "Здесь появятся треки, которые вы слушали",
-                                PlType.secondary,
-                                Pl.text2,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        EmptyState(R.drawable.ic_history, "Пока ничего нет", "Здесь появятся треки, которые вы слушали")
                     }
                 } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                         items(rows.size, key = { index -> rows.getOrNull(index)?.key ?: "n$index" }) { index ->
                             val playFromList = rememberListPlayer(player)
                             when (val row = rows.getOrNull(index)) {
                                 is HistoryRow.Header -> PlText(
                                     row.label,
                                     PlType.title,
-                                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
+                                    modifier = Modifier.padding(start = PAGE_INSET, end = PAGE_INSET, top = 18.dp, bottom = 6.dp),
                                 )
                                 is HistoryRow.Context -> ContextRow(row)
                                 is HistoryRow.Item -> TrackRow(
@@ -185,34 +146,52 @@ fun HistoryScreen(model: AppViewModel, player: PlayerController?, onBack: () -> 
     }
 }
 
-/** Плитка и подпись контекста группы: 40 dp, скругление 8 dp, как у обложек строк трека. */
+/** Тихая подпись о несвежей истории и «Повторить». */
+@Composable
+private fun StaleNote(text: String, onRetry: () -> Unit) {
+    Row(
+        Modifier.padding(horizontal = PAGE_INSET),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlText(text, PlType.secondary, Pl.text2, modifier = Modifier.weight(1f, fill = false))
+        // Своя высота: зона нажатия не меньше 40 dp.
+        MoreLink("Повторить", onRetry, Modifier.heightIn(min = 40.dp).wrapContentHeight())
+    }
+}
+
+/** Плитка и подпись контекста группы: строка 40 dp, обложка 40. */
 @Composable
 private fun ContextRow(row: HistoryRow.Context) {
     val context = row.context
     val open = LocalOpenRoute.current
     val route = historyContextRoute(context, row.first?.coverUri)
+    val shape = RoundedCornerShape(Radius.cover)
     Row(
         Modifier
+            .padding(top = 8.dp)
             .fillMaxWidth()
+            .height(40.dp)
+            .rowSurface(current = false)
             .then(if (route != null && open != null) Modifier.clickable { open(route) } else Modifier)
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when (context) {
             HistoryContext.Wave -> Box(
-                Modifier.size(40.dp).clip(CircleShape).background(Pl.accentSoft),
+                Modifier.size(40.dp).clip(shape).background(Pl.accentSoft),
                 contentAlignment = Alignment.Center,
             ) { PlIcon(R.drawable.ic_wave, 20.dp, Pl.accent) }
-            HistoryContext.Liked -> GradientHeart(40.dp, 8.dp, 20.dp)
+            HistoryContext.Liked -> GradientHeart(40.dp, Radius.cover, 20.dp)
             HistoryContext.History -> Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Pl.surface3),
+                Modifier.size(40.dp).clip(shape).background(Pl.surface3),
                 contentAlignment = Alignment.Center,
             ) { PlIcon(R.drawable.ic_history, 20.dp, Pl.text2) }
-            else -> row.first?.let { Cover(it.artUrl("100x100"), it.id, 40.dp, 8.dp) }
-                ?: Box(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Pl.surface3))
+            else -> row.first?.let { Cover(it.artUrl("100x100"), it.id, 40.dp, Radius.cover) }
+                ?: Box(Modifier.size(40.dp).clip(shape).background(Pl.surface3))
         }
         Spacer(Modifier.width(12.dp))
-        PlText(context.label, PlType.bodyStrong, modifier = Modifier.weight(1f), maxLines = 1)
+        PlText(context.label, PlType.secondaryStrong, Pl.text2, Modifier.weight(1f), maxLines = 1)
     }
 }
 

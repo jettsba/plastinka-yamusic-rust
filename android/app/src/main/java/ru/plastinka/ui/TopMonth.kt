@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,21 +52,10 @@ internal fun TopMonthShelf(
 ) {
     if (artists.isEmpty()) return
     Column {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlText("Ваш топ месяца", PlType.title, modifier = Modifier.weight(1f))
-            Box(
-                Modifier.height(36.dp).clip(CircleShape).clickable(onClick = onAll).padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                PlText("Весь топ", PlType.secondaryStrong, Pl.accent)
-            }
-        }
+        SectionHeader("Ваш топ месяца", "Весь топ", onMore = onAll)
         Spacer(Modifier.height(8.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 20.dp),
+            contentPadding = PaddingValues(horizontal = PAGE_INSET),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(artists, key = { it.card.id }) { top ->
@@ -142,26 +130,19 @@ internal fun TopMonthScreen(
             top == null -> LoadingBox()
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                 item(key = "head") {
-                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PlText("Топ месяца", PlType.display)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PageTitle("Топ месяца")
                         PlText(
                             "Исполнители и треки, которые вы слушали больше всего за месяц",
                             PlType.body,
                             Pl.text2,
+                            Modifier.padding(horizontal = PAGE_INSET),
                         )
                     }
-                    Spacer(Modifier.height(18.dp))
                 }
                 if (top.tracks.isEmpty() && top.artists.isEmpty()) {
                     item(key = "empty") {
-                        Centered {
-                            PlText(
-                                "Послушайте музыку — здесь появится ваш топ за месяц.",
-                                PlType.secondary,
-                                Pl.text2,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                        }
+                        EmptyState(R.drawable.ic_chart, title = null, text = "Послушайте музыку — здесь появится ваш топ за месяц.")
                     }
                 }
                 if (top.tracks.isNotEmpty()) {
@@ -186,7 +167,7 @@ internal fun TopMonthScreen(
                     val pairs = top.artists.chunked(2)
                     items(pairs.size, key = { "a$it" }) { index ->
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             for (artist in pairs.getOrNull(index).orEmpty()) {
@@ -207,5 +188,5 @@ internal fun TopMonthScreen(
 
 @Composable
 private fun PageSection(title: String) {
-    PlText(title, PlType.title, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp))
+    SectionHeader(title, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
 }

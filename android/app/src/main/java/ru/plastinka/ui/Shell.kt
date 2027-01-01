@@ -12,9 +12,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,13 +25,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -54,7 +54,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -214,6 +213,10 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
     val liked by QueueHolder.likedIds.collectAsStateWithLifecycle()
     val playing = player?.playWhenReady?.collectAsStateWithLifecycle()?.value ?: false
     val likedNow = queue.currentTrack()?.let { liked.contains(it.id) } ?: false
+    // Один опрос позиции на все строки и мини-плеер. Значение читается только внутри лямбды
+    // (в фазе рисования), иначе весь экран перерисовывался бы трижды в секунду.
+    val progress = rememberProgress(player, queue.currentTrack())
+    val played = remember(progress) { { progress.value.fraction } }
 
     // Мини-плеер PiP: только с треком (а значит, после проверки Плюса).
     val activity = context as? android.app.Activity
@@ -252,21 +255,27 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
     androidx.compose.runtime.CompositionLocalProvider(
         LocalOpenRoute provides openRoute,
         LocalAppModel provides model,
+        LocalPlayed provides played,
         LocalOpenCurrentLyrics provides {
             lyricsPending = true
             showPlayer = true
         },
     ) {
+        // Появление по нажатию в меню: один аниматор на весь пейджер, ставится внутри островов.
+        val appear = rememberPageAppear(appearKey)
         Box(Modifier.fillMaxSize().background(Pl.bg)) {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding()) {
-                    PageAppear(appearKey) {
-                        HorizontalPager(
-                            state = pagerState,
-                            beyondViewportPageCount = 0,
-                            // Горизонтальные списки, перемотка, ползунки и обложки забирают свои жесты сами.
-                            modifier = Modifier.fillMaxSize(),
-                        ) { page ->
+                // Каждая вкладка — свой остров, при свайпе они едут целиком.
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 0,
+                    contentPadding = PaddingValues(horizontal = ISLAND_GAP),
+                    pageSpacing = ISLAND_GAP,
+                    // Горизонтальные списки, перемотка, ползунки и обложки забирают свои жесты сами.
+                    modifier = Modifier.weight(1f).fillMaxWidth().statusBarsPadding(),
+                ) { page ->
+                    Box(Modifier.fillMaxSize().island(Pl.surface1)) {
+                        Box(Modifier.fillMaxSize().then(appear)) {
                             androidx.compose.runtime.CompositionLocalProvider(
                                 LocalTabActive provides (page == pagerState.settledPage),
                             ) {
@@ -318,7 +327,7 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
                     }
                 }
                 BottomNav(
-                    // Положение таблетки: страница плюс доля свайпа, читается только при отрисовке.
+                    // Положение подсветки: страница плюс доля свайпа, читается только при отрисовке.
                     rawPosition = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                     onSelect = selectTab,
                 )
@@ -372,29 +381,25 @@ private val NAV_ITEMS = listOf(
     NavItem("Настройки", R.drawable.ic_settings),
 )
 
-/** Пружина переезда таблетки при нажатии в меню (пейджер прыгает сразу): мягкая, с лёгким перелётом. */
-private const val PILL_JUMP_DAMPING = 0.75f
-private const val PILL_JUMP_STIFFNESS = 450f
-
 /** Разница положения, после которой изменение считается прыжком (нажатие), а не движением пальца. */
-private const val PILL_JUMP_THRESHOLD = 0.6f
+private const val HIGHLIGHT_JUMP_THRESHOLD = 0.6f
 
-/** Таблетка на ходу вытягивается по ширине максимум на столько (доля от 60 dp). */
-private const val PILL_STRETCH = 0.4f
+/** Подсветка на ходу вытягивается по ширине максимум на столько (доля своей ширины). */
+private const val HIGHLIGHT_STRETCH = 0.25f
 
-private val PILL_WIDTH = 60.dp
-private val PILL_HEIGHT = 32.dp
+private val HIGHLIGHT_MAX_WIDTH = 104.dp
+private val NAV_ITEM_HEIGHT = 52.dp
 
-/** Состояние переезда таблетки: откуда и куда идёт прыжок (читается только при отрисовке). */
-private class PillMotion {
+/** Состояние переезда подсветки: откуда и куда идёт прыжок (читается только при отрисовке). */
+private class HighlightMotion {
     var jumping = false
     var from = 0f
     var to = 0f
 }
 
 /**
- * Нижнее меню: линия сверху и одна «таблетка» 60×32 под значком активного пункта.
- * Таблетка едет за пальцем при свайпе вкладок ([rawPosition] — страница плюс доля свайпа),
+ * Нижнее меню прямо на базе: одна подсветка под значком и подписью активного пункта.
+ * Подсветка едет за пальцем при свайпе вкладок ([rawPosition] — страница плюс доля свайпа),
  * а по нажатию в меню плавно переезжает пружиной. Положение и цвета читаются в фазе
  * отрисовки, меню не перекомпонуется на каждом кадре.
  */
@@ -402,18 +407,18 @@ private class PillMotion {
 private fun BottomNav(rawPosition: () -> Float, onSelect: (Int) -> Unit) {
     val rawNow by rememberUpdatedState(rawPosition)
     val pos = remember { Animatable(rawNow()) }
-    val motion = remember { PillMotion() }
+    val motion = remember { HighlightMotion() }
     LaunchedEffect(Unit) {
         snapshotFlow { rawNow() }.collectLatest { raw ->
-            if (abs(raw - pos.targetValue) > PILL_JUMP_THRESHOLD) {
-                // Нажатие в меню: пейджер перескочил, таблетка переезжает плавно.
+            if (abs(raw - pos.targetValue) > HIGHLIGHT_JUMP_THRESHOLD) {
+                // Нажатие в меню: пейджер перескочил, подсветка переезжает плавно.
                 motion.from = pos.value
                 motion.to = raw
                 motion.jumping = true
-                pos.animateTo(raw, spring(PILL_JUMP_DAMPING, PILL_JUMP_STIFFNESS))
+                pos.animateTo(raw, glideSpring())
                 motion.jumping = false
             } else {
-                // Палец ведёт вкладки: таблетка точно под ним, без отставания.
+                // Палец ведёт вкладки: подсветка точно под ним, без отставания.
                 motion.jumping = false
                 pos.snapTo(raw)
             }
@@ -421,69 +426,70 @@ private fun BottomNav(rawPosition: () -> Float, onSelect: (Int) -> Unit) {
     }
     // Жирная подпись у ближайшего пункта, без смешивания: смешанная жирность дёргает текст.
     val nearest by remember { derivedStateOf { pos.value.roundToInt() } }
-    val pillColor = Pl.surface3
-    val activeIcon = Pl.accent
+    val highlight = Pl.baseSelected
+    val activeIcon = Pl.accentText
     val idleIcon = Pl.text2
     val activeText = Pl.text
-    val idleText = Pl.text3
+    val idleText = Pl.text2
 
-    Box(Modifier.fillMaxWidth().background(Pl.bg).navigationBarsPadding()) {
-        Box(Modifier.fillMaxWidth().height(68.dp).padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
-            // Одна таблетка на всё меню, под значками.
-            Box(
-                Modifier.fillMaxWidth().height(PILL_HEIGHT).drawBehind {
-                    val p = pos.value
-                    // Чем дальше от пунктов, тем шире: эффект «капли». В покое ровно 60 dp.
-                    val away = if (motion.jumping) {
-                        minOf(abs(p - motion.from), abs(p - motion.to))
-                    } else {
-                        abs(p - p.roundToInt())
-                    }
-                    val width = PILL_WIDTH.toPx() * (1f + PILL_STRETCH * minOf(1f, away * 2f))
-                    val centerX = (p + 0.5f) * size.width / NAV_ITEMS.size
-                    drawRoundRect(
-                        pillColor,
-                        topLeft = Offset(centerX - width / 2f, 0f),
-                        size = Size(width, PILL_HEIGHT.toPx()),
-                        cornerRadius = CornerRadius(PILL_HEIGHT.toPx() / 2f),
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = ISLAND_GAP, vertical = 6.dp),
+    ) {
+        // Одна подсветка на всё меню, под значками и подписями.
+        Box(
+            Modifier.fillMaxWidth().height(NAV_ITEM_HEIGHT).drawBehind {
+                val p = pos.value
+                // Чем дальше от пунктов, тем шире: эффект «капли».
+                val away = if (motion.jumping) {
+                    minOf(abs(p - motion.from), abs(p - motion.to))
+                } else {
+                    abs(p - p.roundToInt())
+                }
+                val item = size.width / NAV_ITEMS.size
+                val rest = minOf(item - 8.dp.toPx(), HIGHLIGHT_MAX_WIDTH.toPx())
+                val width = rest * (1f + HIGHLIGHT_STRETCH * minOf(1f, away * 2f))
+                drawRoundRect(
+                    highlight,
+                    topLeft = Offset((p + 0.5f) * item - width / 2f, 0f),
+                    size = Size(width, size.height),
+                    cornerRadius = CornerRadius(Radius.card.toPx()),
+                )
+            },
+        )
+        Row(Modifier.fillMaxWidth().height(NAV_ITEM_HEIGHT)) {
+            NAV_ITEMS.forEachIndexed { index, item ->
+                val painter = painterResource(item.icon)
+                // Близость положения к пункту: 1 — подсветка точно под ним, 0 — за пункт и дальше.
+                val closeness = { (1f - abs(pos.value - index)).coerceIn(0f, 1f) }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) { onSelect(index) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    Box(
+                        Modifier.size(22.dp).drawBehind {
+                            val tint = lerp(idleIcon, activeIcon, closeness())
+                            with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
+                        },
                     )
-                },
-            )
-            Row(Modifier.fillMaxSize()) {
-                NAV_ITEMS.forEachIndexed { index, item ->
-                    val painter = painterResource(item.icon)
-                    // Близость положения к пункту: 1 — таблетка точно под ним, 0 — за пункт и дальше.
-                    val closeness = { (1f - abs(pos.value - index)).coerceIn(0f, 1f) }
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) { onSelect(index) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(Modifier.width(PILL_WIDTH).height(PILL_HEIGHT), contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.size(22.dp).drawBehind {
-                                    val tint = lerp(idleIcon, activeIcon, closeness())
-                                    with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
-                                },
-                            )
-                        }
-                        BasicText(
-                            item.label,
-                            style = if (nearest == index) PlType.captionStrong else PlType.caption,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = { lerp(idleText, activeText, closeness()) },
-                        )
-                    }
+                    BasicText(
+                        item.label,
+                        style = if (nearest == index) PlType.captionStrong else PlType.caption,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = { lerp(idleText, activeText, closeness()) },
+                    )
                 }
             }
         }
-        // Разделитель лежит поверх первой строки, как в макете: пункты начинаются от верха меню.
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Pl.border))
     }
 }

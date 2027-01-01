@@ -18,7 +18,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +50,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,10 +61,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -79,7 +77,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -92,17 +93,28 @@ import ru.plastinka.playback.QueueHolder
 import ru.plastinka.playback.currentTrack
 import ru.plastinka.playback.mergeRecent
 
-/** Позиция и длительность в миллисекундах. */
-class Progress(val positionMs: Long, val durationMs: Long) {
+/** Позиция и длительность в миллисекундах. `data`: равное значение (на паузе) ничего не перерисовывает. */
+data class Progress(val positionMs: Long, val durationMs: Long) {
     val fraction: Float
         get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
 }
 
-/** Опрос позиции плеера; длительность трека — запасной вариант, пока плеер её не знает. */
+/**
+ * Доля сыгранного у текущего трека для дорожек мини-плеера и строк: опрос один на весь интерфейс.
+ * Лямбду вызывать в фазе рисования.
+ */
+val LocalPlayed = compositionLocalOf<() -> Float> { { 0f } }
+
+/**
+ * Опрос позиции плеера; длительность трека — запасной вариант, пока плеер её не знает.
+ * Идёт только пока экран хотя бы STARTED: в фоне опрашивать некому.
+ */
 @Composable
-fun rememberProgress(player: PlayerController?, track: Track?): State<Progress> =
-    remember { mutableStateOf(Progress(0, 0)) }.also { state ->
-        LaunchedEffect(player, track?.id) {
+fun rememberProgress(player: PlayerController?, track: Track?): State<Progress> {
+    val state = remember { mutableStateOf(Progress(0, 0)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(player, track?.id, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 val duration = player?.durationMs?.takeIf { it > 0 } ?: track?.durationMs ?: 0L
                 state.value = Progress(player?.positionMs ?: 0L, duration)
@@ -110,6 +122,8 @@ fun rememberProgress(player: PlayerController?, track: Track?): State<Progress> 
             }
         }
     }
+    return state
+}
 
 /**
  * Цвет VibeColorizer под играющий трек при любом источнике (волна, «Мне
@@ -224,27 +238,10 @@ fun MiniPlayer(
     val swipe = rememberSwipeOffset()
     val playing = player?.playWhenReady?.collectAsStateWithLifecycle()?.value ?: false
     val buffering = player?.buffering?.collectAsStateWithLifecycle()?.value ?: false
-    val progress by rememberProgress(player, track)
     val queue by QueueHolder.state.collectAsStateWithLifecycle()
-    // VibeColorizer красит только спектр; полоса прогресса, сердце и кнопка — акцент.
+    // VibeColorizer красит только спектр; дорожка, сердце и кнопка — акцент.
     val tint = rememberTint(queue, track)
-    val shape = RoundedCornerShape(18.dp)
-    val fade = Pl.bg
-    val trackColor = Pl.text.copy(alpha = 0.08f)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .drawBehind {
-                // Затухание списка под плеером (макет: 56 dp над карточкой и вся зона под ней).
-                val top = -56.dp.toPx()
-                drawRect(
-                    Brush.verticalGradient(listOf(Color.Transparent, fade), startY = top, endY = size.height),
-                    topLeft = Offset(0f, top),
-                    size = Size(size.width, size.height - top),
-                )
-            }
-            .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-    ) {
+    Box(Modifier.fillMaxWidth().padding(start = ISLAND_GAP, end = ISLAND_GAP, top = ISLAND_GAP)) {
         Box(
             Modifier
                 .trackSwipe(swipe, player != null, player != null, { player?.previous() }, { player?.next() })
@@ -252,19 +249,10 @@ fun MiniPlayer(
                 .swipeUpToOpen(onOpen)
                 .fillMaxWidth()
                 .height(64.dp)
-                .shadow(
-                    12.dp,
-                    shape,
-                    clip = false,
-                    ambientColor = Color.Transparent,
-                    spotColor = Color.Black.copy(alpha = Pl.shadowAlpha(0.5f)),
-                )
-                .clip(shape)
-                .background(Pl.surface2, shape)
-                .border(1.dp, Pl.border, shape)
+                .island(Pl.surface1)
                 .clickable(onClick = onOpen),
         ) {
-            // Приглушённые столбики за содержимым (макет: нижние 34 dp карточки, цвет 18 %).
+            // Приглушённые столбики за содержимым.
             SpectrumBars(
                 tint.copy(alpha = 0.18f),
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().height(34.dp),
@@ -272,32 +260,29 @@ fun MiniPlayer(
                 gap = 3.dp,
             )
             Row(
-                Modifier.fillMaxSize().padding(start = 10.dp, end = 12.dp),
+                Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.coverUrl("100x100"), track.id, 44.dp, 10.dp, fadeMs = COVER_FADE_MS)
+                Cover(track.coverUrl("100x100"), track.id, 48.dp, Radius.tile, fadeMs = COVER_FADE_MS)
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                // Тексты подняты на 2 dp, чтобы дорожка под ними их не касалась.
+                Column(Modifier.weight(1f).offset(y = (-2).dp)) {
                     // Не помещается — бегущая строка (пауза 2 с, 40 dp/с), как в мини-окне десктопа.
                     // Название и исполнитель здесь не ссылки: нажатие по карточке открывает плеер.
-                    MarqueeText(track.displayTitle, PlType.secondaryStrong, Pl.text)
-                    MarqueeText(track.artistNames, PlType.caption, Pl.text2)
+                    MarqueeText(track.displayTitle, PlType.bodyMedium, Pl.text)
+                    MarqueeText(track.artistNames, PlType.secondary, Pl.text2)
                 }
-                // Зона нажатия сердца 40 dp: по 3 dp слева и справа дают зазор 12 dp, как в макете.
+                // Зона нажатия сердца 40 dp: по 3 dp слева и справа дают зазор 12 dp до значка.
                 Spacer(Modifier.width(3.dp))
                 HeartButton(liked, onLike, 22.dp)
                 Spacer(Modifier.width(3.dp))
                 PlayButton(40.dp, playing, onClick = { player?.toggle() }, loading = buffering)
             }
-            Box(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(trackColor),
-            ) {
-                Box(Modifier.fillMaxWidth(progress.fraction).fillMaxHeight().background(Pl.accent))
-            }
+            // Дорожка начинается там же, где название: поле 8, обложка 48, зазор 12.
+            ThinRail(
+                LocalPlayed.current,
+                Modifier.align(Alignment.BottomStart).padding(start = 68.dp, end = 12.dp, bottom = 5.dp),
+            )
         }
     }
 }

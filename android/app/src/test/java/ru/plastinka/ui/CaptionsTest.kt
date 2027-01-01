@@ -81,6 +81,8 @@ class CaptionsTest {
         assertEquals("Сингл · 1 трек · 3 мин", albumHeaderCaption(AlbumKind.Single, null, 1, 200_000))
         assertEquals("Сборник · 1999", albumHeaderCaption(AlbumKind.Compilation, 1999, 0, 0))
         assertEquals("Альбом", albumHeaderCaption(AlbumKind.Album, null, 0, 0))
+        // Тип уже стоит над названием в шапке.
+        assertEquals("2020 · 1 трек · 3 мин", albumHeaderCaption(AlbumKind.Single, 2020, 1, 200_000, withKind = false))
     }
 
     @Test

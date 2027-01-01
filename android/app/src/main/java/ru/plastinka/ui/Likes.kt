@@ -1,30 +1,22 @@
 package ru.plastinka.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import ru.plastinka.download.platform.DownloadHolder
 import ru.plastinka.playback.AccountHolder
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,12 +26,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,109 +56,79 @@ fun LikesTab(library: LibraryUi, model: AppViewModel, player: PlayerController?,
     }
     val shown = found ?: tracks
 
-    Box(Modifier.fillMaxSize()) {
-        DetailGlow()
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { BackBar(onBack, DETAIL_BAR_HEIGHT) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item { BackBar(onBack, DETAIL_BAR_HEIGHT) }
+        item {
+            TracksHeader(
+                cover = { GradientHeart(HEADER_COVER, Radius.card, 52.dp, shadow = true) },
+                kind = "Плейлист",
+                title = "Мне нравится",
+                totalMs = tracks.sumOf { it.durationMs ?: 0L },
+                count = tracks.size,
+                onPlay = { player?.playList(tracks, "Мне нравится", HistoryContext.Liked) },
+                onShuffle = { player?.playList(tracks, "Мне нравится", HistoryContext.Liked, shuffle = true) },
+                // Весь список «Мне нравится», а не результат поиска по нему (на ПК так же для ListKey::Liked).
+                onDownload = downloadAllAction(tracks),
+            )
+        }
+        if (tracks.isEmpty()) {
             item {
-                TracksHeader(
-                    cover = {
-                        GradientHeart(116.dp, 22.dp, 52.dp, shadow = true)
-                    },
-                    title = "Мне нравится",
-                    totalMs = tracks.sumOf { it.durationMs ?: 0L },
-                    count = tracks.size,
-                    onPlay = { player?.playList(tracks, "Мне нравится", HistoryContext.Liked) },
-                    onShuffle = { player?.playList(tracks, "Мне нравится", HistoryContext.Liked, shuffle = true) },
-                    // Весь список «Мне нравится», а не результат поиска по нему (на ПК так же для ListKey::Liked).
-                    onDownload = downloadAllAction(tracks),
-                )
+                if (library.loading || library.likesLoading) {
+                    LoadingBox()
+                } else if (library.likesError != null) {
+                    EmptyState(R.drawable.ic_about, "Не удалось загрузить «Мне нравится»", library.likesError) {
+                        PlButton("Повторить", kind = ButtonKind.Secondary, height = 44.dp, onClick = model::retryLikes)
+                    }
+                } else {
+                    EmptyState(
+                        R.drawable.ic_heart,
+                        "В «Мне нравится» пока пусто",
+                        "Отмечайте треки сердцем — они появятся здесь",
+                    )
+                }
             }
-            if (tracks.isEmpty()) {
-                item {
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+        } else {
+            // «Слушать» и «Перемешать» в шапке работают по всему списку, как на десктопе.
+            item(key = "search") {
+                SearchField(query, { query = it }, placeholder = "Поиск трека")
+                Spacer(Modifier.height(8.dp))
+            }
+            if (shown.isEmpty()) {
+                item(key = "nothing") {
+                    EmptyState(
+                        R.drawable.ic_search,
+                        "Ничего не нашлось",
+                        "В «Мне нравится» нет треков по запросу «${query.trim()}».",
                     ) {
-                        if (library.loading || library.likesLoading) {
-                            CircularProgressIndicator(Modifier.size(28.dp), color = Pl.accent, strokeWidth = 2.dp)
-                        } else if (library.likesError != null) {
-                            PlText("Не удалось загрузить «Мне нравится»", PlType.bodyStrong, textAlign = TextAlign.Center)
-                            PlText(library.likesError, PlType.secondary, Pl.text2, textAlign = TextAlign.Center)
-                            Spacer(Modifier.height(10.dp))
-                            PlButton("Повторить", kind = ButtonKind.Secondary, onClick = model::retryLikes)
-                        } else {
-                            PlText("В «Мне нравится» пока пусто", PlType.bodyStrong, textAlign = TextAlign.Center)
-                            PlText(
-                                "Отмечайте треки сердцем — они появятся здесь",
-                                PlType.secondary,
-                                Pl.text2,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                        PlButton("Сбросить поиск", kind = ButtonKind.Secondary, height = 44.dp, onClick = { query = "" })
                     }
                 }
-            } else {
-                // «Слушать» и «Перемешать» в шапке работают по всему списку, как на десктопе.
-                item(key = "search") {
-                    Spacer(Modifier.height(10.dp))
-                    SearchField(query, { query = it }, placeholder = "Поиск трека")
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (shown.isEmpty()) {
-                    item(key = "nothing") {
-                        Column(
-                            Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            PlText("Ничего не нашлось", PlType.bodyStrong, textAlign = TextAlign.Center)
-                            PlText(
-                                "В «Мне нравится» нет треков по запросу «${query.trim()}».",
-                                PlType.secondary,
-                                Pl.text2,
-                                textAlign = TextAlign.Center,
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            PlButton("Сбросить поиск", kind = ButtonKind.Secondary, onClick = { query = "" })
-                        }
-                    }
-                }
-                // Очередь при поиске — найденные треки; ключ — id трека, он уникален в списке.
-                items(shown.size, key = { shown.getOrNull(it)?.id ?: it.toString() }) { index ->
-                    val playFromList = rememberListPlayer(player)
-                    shown.getOrNull(index)?.let { track ->
-                        TrackRow(
-                            track,
-                            current = track.id == currentId,
-                            soundOn = soundOn,
-                            liked = liked.contains(track.id),
-                            onClick = { playFromList(shown, index, "Мне нравится", HistoryContext.Liked) },
-                            onLike = { model.toggleLike(track) },
-                        )
-                    }
+            }
+            // Очередь при поиске — найденные треки; ключ — id трека, он уникален в списке.
+            items(shown.size, key = { shown.getOrNull(it)?.id ?: it.toString() }) { index ->
+                val playFromList = rememberListPlayer(player)
+                shown.getOrNull(index)?.let { track ->
+                    TrackRow(
+                        track,
+                        current = track.id == currentId,
+                        soundOn = soundOn,
+                        liked = liked.contains(track.id),
+                        onClick = { playFromList(shown, index, "Мне нравится", HistoryContext.Liked) },
+                        onLike = { model.toggleLike(track) },
+                    )
                 }
             }
         }
     }
 }
 
-/** Высота верхней панели у экранов-списков с большой обложкой (макет 06: 56 dp). */
+/** Высота верхней панели у экранов-списков с обложкой в шапке. */
 val DETAIL_BAR_HEIGHT = 56.dp
 
-/** Свечение акцентом у левого верхнего угла экрана-списка (макет 06: круг 380 dp, центр в (70, 30)). */
-@Composable
-fun BoxScope.DetailGlow() {
-    // Контейнер лежит под строкой состояния (40 dp в макете), поэтому сдвиг на 40 dp выше.
-    Glow(
-        380.dp,
-        Modifier.align(Alignment.TopStart).offset(x = (-120).dp, y = (-200).dp),
-        alpha = 0.5f,
-    )
-}
+/** Сторона обложки в шапке списка. */
+val HEADER_COVER = 120.dp
 
-/** Тень большой обложки в шапке списка (макет: 0 8 24, чёрный 35 %). */
+/** Тень обложки в шапке списка: 0 8 24, чёрный 35 %. */
 @Composable
 fun Modifier.coverShadow(radius: Dp): Modifier = shadow(
     12.dp,
@@ -177,25 +138,28 @@ fun Modifier.coverShadow(radius: Dp): Modifier = shadow(
     spotColor = Color.Black.copy(alpha = Pl.shadowAlpha(0.35f)),
 )
 
-/** Тёмный конец градиента плитки «Мне нравится»: тот же 0x1A1033, что на десктопе (liked_tile). */
-private val LIKED_TILE_DARK = Color(0xFF1A1033)
-
-/** Плитка с сердцем на градиенте акцента. */
+/** Плитка с сердцем на градиенте акцента: от заливки к её нажатому тону под углом 160°. */
 @Composable
 fun GradientHeart(size: Dp, radius: Dp, icon: Dp, shadow: Boolean = false) {
-    val accent = Pl.accentFill
+    val from = Pl.accentFill
+    val to = Pl.accentPressed
     Box(
         Modifier
             .size(size)
             .then(if (shadow) Modifier.coverShadow(radius) else Modifier)
             .clip(RoundedCornerShape(radius))
-            .background(
-                Brush.linearGradient(
-                    listOf(accent, lerp(accent, LIKED_TILE_DARK, 0.7f)),
-                    start = Offset.Zero,
-                    end = Offset.Infinite,
-                ),
-            ),
+            .drawBehind {
+                // Направление 160° как в CSS: вниз и чуть вправо; длина линии — до дальних углов.
+                val direction = Offset(0.342f, 0.94f)
+                val half = (this.size.width * direction.x + this.size.height * direction.y) / 2f
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(from, to),
+                        start = center - direction * half,
+                        end = center + direction * half,
+                    ),
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         PlIcon(R.drawable.ic_heart_filled, icon, Pl.onAccent)
@@ -211,86 +175,73 @@ fun durationText(totalMs: Long): String {
 }
 
 /**
- * Общая шапка списка треков («Мне нравится», плейлист): обложка (любая),
- * заголовок, «N треков · длительность», кнопки «Слушать» и «Перемешать».
+ * Общая шапка списка треков («Мне нравится», альбом, плейлист, исполнитель), как на десктопе:
+ * обложка слева, справа вид списка, название и подписи; ниже ряд кнопок и описание.
  */
 @Composable
 fun TracksHeader(
     cover: @Composable () -> Unit,
+    /** Вид списка над названием: «Альбом», «Плейлист», «Исполнитель». */
+    kind: String,
     title: String,
     totalMs: Long,
     count: Int,
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
-    /** Своя подпись вместо «N треков · длительность» (например, для исполнителя). */
-    subtitle: String? = null,
-    /** Своя подпись с нажимаемыми частями; перекрывает `subtitle`. */
+    /** Своя подпись вместо «N треков · длительность»; может содержать нажимаемые части. */
     subtitleContent: (@Composable () -> Unit)? = null,
-    /** Кнопка справа от заголовка (сердце исполнителя); `null` — без неё. */
-    titleAction: (@Composable () -> Unit)? = null,
-    /** «Скачать всё» третьей кнопкой справа; `null` — без неё (исполнитель, нет Плюса). */
+    /** Кнопка в конце ряда (сердце исполнителя); видна и без треков. */
+    action: (@Composable () -> Unit)? = null,
+    /** «Скачать всё»; `null` — без неё (исполнитель, нет Плюса). */
     onDownload: (() -> Unit)? = null,
+    /** Описание плейлиста под кнопками. */
+    description: String? = null,
 ) {
-    Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp)) {
-        cover()
-        Spacer(Modifier.height(18.dp))
-        if (titleAction == null) {
-            PlText(title, PlType.hero)
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                PlText(title, PlType.hero, modifier = Modifier.weight(1f))
-                titleAction()
+    Column(Modifier.fillMaxWidth().padding(start = PAGE_INSET, end = PAGE_INSET, top = 4.dp, bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            cover()
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                PlText(kind, PlType.caption, Pl.text2, maxLines = 1)
+                PlText(title, PlType.heading, maxLines = 3)
+                if (subtitleContent != null) {
+                    subtitleContent()
+                } else if (count > 0) {
+                    PlText(
+                        "${tracksCount(count)} · ${durationText(totalMs)}",
+                        PlType.secondary.copy(fontFeatureSettings = "tnum"),
+                        Pl.text2,
+                    )
+                }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        if (subtitleContent != null) {
-            subtitleContent()
-        } else if (subtitle != null) {
-            PlText(subtitle, PlType.secondary.copy(fontFeatureSettings = "tnum"), Pl.text2)
-        } else if (count > 0) {
-            PlText(
-                "${tracksCount(count)} · ${durationText(totalMs)}",
-                PlType.secondary.copy(fontFeatureSettings = "tnum"),
-                Pl.text2,
-            )
+        if (count > 0 || action != null) {
+            Spacer(Modifier.height(14.dp))
+            HeaderActions(count > 0, onPlay, onShuffle, onDownload, action)
         }
-        if (count > 0) {
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PlButton(
-                    "Слушать",
-                    Modifier.weight(1f),
-                    fillWidth = true,
-                    icon = R.drawable.ic_play_filled,
-                    onClick = onPlay,
-                )
-                PlButton(
-                    "Перемешать",
-                    Modifier.weight(1f),
-                    kind = ButtonKind.Secondary,
-                    fillWidth = true,
-                    icon = R.drawable.ic_shuffle,
-                    onClick = onShuffle,
-                )
-                if (onDownload != null) DownloadAllButton(onDownload)
-            }
+        if (description != null) {
+            Spacer(Modifier.height(10.dp))
+            PlText(description, PlType.secondary, Pl.text2, maxLines = 3)
         }
     }
 }
 
-/** Круглая кнопка «Скачать всё»: ширина равна высоте [PlButton] (48 dp). */
+/** Ряд кнопок шапки: «Слушать» занимает остаток, рядом квадратные. Без треков ([playable]) — только [action]. */
 @Composable
-private fun DownloadAllButton(onClick: () -> Unit) {
-    Box(
-        Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .border(1.dp, Pl.outline, CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Скачать всё" },
-        contentAlignment = Alignment.Center,
-    ) {
-        PlIcon(R.drawable.ic_download, 18.dp, Pl.text)
+fun HeaderActions(
+    playable: Boolean,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onDownload: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (playable) {
+            PlButton("Слушать", Modifier.weight(1f), height = 44.dp, icon = R.drawable.ic_play_filled, onClick = onPlay)
+            SquareButton(R.drawable.ic_shuffle, onShuffle, description = "Перемешать")
+            if (onDownload != null) SquareButton(R.drawable.ic_download, onDownload, description = "Скачать всё")
+        }
+        action?.invoke()
     }
 }
 

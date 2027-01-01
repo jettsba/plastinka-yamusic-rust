@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -86,6 +87,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import ru.plastinka.R
 
@@ -233,6 +235,16 @@ fun Choice(
 fun <T> glideSpring() = spring<T>(dampingRatio = 0.8f, stiffness = 260f)
 
 /**
+ * Куда прокрутить ряд, чтобы отрезок [from]…[to] был виден целиком; `null` — он и так виден.
+ * [value] — текущая прокрутка, [view] — ширина видимой части, px.
+ */
+internal fun scrollToShow(value: Int, view: Int, from: Float, to: Float): Int? = when {
+    from < value -> from.roundToInt().coerceAtLeast(0)
+    to > value + view -> (to - view).roundToInt()
+    else -> null
+}.takeIf { it != value }
+
+/**
  * Переключатель из нескольких вариантов: подсветка выбранного переезжает пружиной, первый
  * показ без движения. [plate] — с подложкой (в карточке настроек), без неё — вкладки
  * страницы. [fill] — пункты равной ширины на всю строку, иначе ряд прокручивается вбок,
@@ -246,6 +258,8 @@ fun Segmented(
     modifier: Modifier = Modifier,
     plate: Boolean = false,
     fill: Boolean = false,
+    /** Поле по бокам внутри прокрутки: длинный ряд уходит под край острова, а не обрезается перед ним. */
+    inset: Dp = 0.dp,
 ) {
     val light = Pl.isLight
     val glow = when {
@@ -280,7 +294,17 @@ fun Segmented(
     if (fill) outer = outer.fillMaxWidth()
     if (plate) outer = outer.clip(RoundedCornerShape(Radius.control)).background(base).padding(3.dp)
     val scroll = rememberScrollState()
-    var row: Modifier = if (fill) Modifier.fillMaxWidth() else Modifier.horizontalScroll(scroll)
+    val density = LocalDensity.current
+    val edge = with(density) { maxOf(inset, 16.dp).toPx() }
+    LaunchedEffect(selected, target, scroll.maxValue) {
+        // Выбранный пункт за краем длинного ряда подвозим целиком, с полем до края.
+        if (fill || target == null || scroll.maxValue == 0) return@LaunchedEffect
+        val start = with(density) { inset.toPx() } + target.x
+        scrollToShow(scroll.value, scroll.viewportSize, start - edge, start + target.y + edge)
+            ?.let { scroll.animateScrollTo(it) }
+    }
+    var row: Modifier =
+        if (fill) Modifier.fillMaxWidth() else Modifier.horizontalScroll(scroll).padding(horizontal = inset)
     row = row.selectableGroup().drawBehind {
         val own = places[selected] ?: return@drawBehind
         // До первого размещения анимации ещё не на месте: рисуем сразу под выбранным.
@@ -450,11 +474,12 @@ internal fun fadingCover(url: String, fadeMs: Int): Any {
 /**
  * Появление экрана (десктоп: `PAGE` 200 мс, `EaseOutCubic`): при смене [key] новый экран проступает
  * из фона и поднимается на 12 dp снизу, старый исчезает сразу, без перекрёстного затухания.
- * Первый показ без движения. Содержимое не пересоздаётся: состояние и загрузки сохраняются,
- * движение идёт в фазе отрисовки (`graphicsLayer`), без перекомпозиции каждый кадр.
+ * Первый показ без движения. Отдаёт модификатор, а не обёртку: у вкладок проступает только
+ * содержимое острова, сам остров не мигает. Движение идёт в фазе отрисовки (`graphicsLayer`),
+ * без перекомпозиции каждый кадр.
  */
 @Composable
-fun PageAppear(key: Any?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun rememberPageAppear(key: Any?): Modifier {
     val first = remember { booleanArrayOf(true) }
     // Новый ключ — новый аниматор, уже на 0: кадра с готовым экраном до начала движения нет.
     val progress = remember(key) {
@@ -466,12 +491,16 @@ fun PageAppear(key: Any?, modifier: Modifier = Modifier, content: @Composable ()
         }
     }
     val lift = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
-    Box(
-        modifier.fillMaxSize().graphicsLayer {
-            alpha = progress.value
-            translationY = (1f - progress.value) * lift
-        },
-    ) { content() }
+    return Modifier.graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * lift
+    }
+}
+
+/** Экран с появлением [rememberPageAppear]; содержимое не пересоздаётся: состояние и загрузки сохраняются. */
+@Composable
+fun PageAppear(key: Any?, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxSize().then(rememberPageAppear(key))) { content() }
 }
 
 /** Аккаунт для аватара: адрес картинки (может не быть) и буква-запас. */
@@ -751,6 +780,12 @@ fun SectionHeader(
         PlText(title, PlType.title, modifier = Modifier.weight(1f), maxLines = 1)
         if (more != null) MoreLink(more, onMore)
     }
+}
+
+/** Крупный заголовок страницы-списка. */
+@Composable
+fun PageTitle(text: String, modifier: Modifier = Modifier) {
+    PlText(text, PlType.display, modifier = modifier.padding(horizontal = PAGE_INSET))
 }
 
 @Composable

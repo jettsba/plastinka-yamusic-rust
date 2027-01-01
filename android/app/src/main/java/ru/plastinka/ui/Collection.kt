@@ -2,11 +2,8 @@ package ru.plastinka.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.plastinka.R
@@ -285,9 +280,9 @@ private fun CollectionHub(
         recentItems(mergeHistory(history.days.orEmpty(), local), collection.playlists.orEmpty())
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+            Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlText("Коллекция", PlType.display, modifier = Modifier.weight(1f))
@@ -323,8 +318,8 @@ private fun CollectionHub(
         }
         if (recent.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            PlText("Недавнее", PlType.title, modifier = Modifier.padding(horizontal = 20.dp))
-            Spacer(Modifier.height(12.dp))
+            SectionHeader("Недавнее")
+            Spacer(Modifier.height(8.dp))
             RecentGrid(recent, onOpen)
         }
     }
@@ -332,27 +327,23 @@ private fun CollectionHub(
 
 @Composable
 private fun LikedCard(count: Int, onOpen: () -> Unit, onPlay: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Box(Modifier.padding(horizontal = 16.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Pl.surface1, shape)
-                .border(1.dp, Pl.border, shape)
-                .clickable(onClick = onOpen)
-                .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            GradientHeart(72.dp, 14.dp, 32.dp)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PlText("Мне нравится", PlType.headline, maxLines = 1)
-                PlText(tracksCount(count), PlType.secondary.copy(fontFeatureSettings = "tnum"), Pl.text2)
-            }
-            Spacer(Modifier.width(14.dp))
-            PlayButton(44.dp, playing = false, onClick = onPlay)
+    Row(
+        Modifier
+            .padding(horizontal = PAGE_INSET)
+            .fillMaxWidth()
+            .island(Pl.surface2, Radius.card)
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GradientHeart(64.dp, Radius.tile, 28.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            PlText("Мне нравится", PlType.headline, maxLines = 1)
+            PlText(tracksCount(count), PlType.secondary.copy(fontFeatureSettings = "tnum"), Pl.text2)
         }
+        Spacer(Modifier.width(12.dp))
+        PlayButton(44.dp, playing = false, onClick = onPlay)
     }
 }
 
@@ -362,14 +353,15 @@ private fun HubRow(@DrawableRes icon: Int, label: String, count: Int?, onClick: 
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(52.dp)
+            .rowSurface(current = false)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         PlIcon(icon, 22.dp, Pl.text2)
         Spacer(Modifier.width(14.dp))
-        PlText(label, PlType.body, modifier = Modifier.weight(1f), maxLines = 1)
+        PlText(label, PlType.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
         if (count != null) {
             PlText(count.toString(), PlType.secondary.copy(fontFeatureSettings = "tnum"), Pl.text3)
             Spacer(Modifier.width(14.dp))
@@ -378,10 +370,10 @@ private fun HubRow(@DrawableRes icon: Int, label: String, count: Int?, onClick: 
     }
 }
 
-/** Блок «Недавнее»: плитки в две колонки (поля 16, зазор 12). */
+/** Блок «Недавнее»: плитки в две колонки с зазором 12. */
 @Composable
 private fun RecentGrid(items: List<RecentItem>, onOpen: (CollectionRoute) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.padding(horizontal = PAGE_INSET), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         for (pair in items.chunked(2)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (item in pair) {
@@ -426,8 +418,8 @@ private fun PlaylistsScreen(model: AppViewModel, onBack: () -> Unit, onOpen: (Pl
 
     Column(Modifier.fillMaxSize()) {
         BackBar(onBack)
-        PlText("Плейлисты", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
-        Spacer(Modifier.height(18.dp))
+        PageTitle("Плейлисты")
+        Spacer(Modifier.height(14.dp))
         val all = collection.playlists
         when {
             all == null && collection.playlistsError != null ->
@@ -452,13 +444,12 @@ private fun PlaylistsScreen(model: AppViewModel, onBack: () -> Unit, onOpen: (Pl
                         }
                     }
                     item(key = "tabs") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Chip("Вы собрали · ${own.size}", selected = !likedTab, onClick = { likedTab = false })
-                            Chip("Вам понравились · ${liked.size}", selected = likedTab, onClick = { likedTab = true })
-                        }
+                        Segmented(
+                            listOf("Вы собрали · ${own.size}", "Вам понравились · ${liked.size}"),
+                            selected = if (likedTab) 1 else 0,
+                            onSelect = { likedTab = it == 1 },
+                            inset = PAGE_INSET,
+                        )
                         Spacer(Modifier.height(8.dp))
                     }
                     if (shown.isEmpty()) {
@@ -497,8 +488,8 @@ private fun AlbumsScreen(model: AppViewModel, onBack: () -> Unit, onOpen: (Album
 
     Column(Modifier.fillMaxSize()) {
         BackBar(onBack)
-        PlText("Альбомы", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
-        Spacer(Modifier.height(18.dp))
+        PageTitle("Альбомы")
+        Spacer(Modifier.height(14.dp))
         val liked = collection.albums
         when {
             liked == null && collection.albumsError != null ->
@@ -525,10 +516,10 @@ private fun AlbumsScreen(model: AppViewModel, onBack: () -> Unit, onOpen: (Album
                 if (liked.isEmpty()) {
                     item(key = "empty") { EmptyNote("Отмечайте альбомы сердцем — они появятся здесь.") }
                 }
-                // Две колонки, как плитки «Недавнее» в макете: поля 16, зазор 12.
+                // Две колонки, как плитки «Недавнее».
                 items(liked.chunked(2), key = { pair -> "a:${pair.firstOrNull()?.id}" }) { pair ->
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         for (card in pair) {
@@ -548,7 +539,7 @@ private fun AlbumsScreen(model: AppViewModel, onBack: () -> Unit, onOpen: (Album
 /** Пояснение пустого списка под заголовком. */
 @Composable
 private fun EmptyNote(text: String) {
-    PlText(text, PlType.body, Pl.text2, Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+    PlText(text, PlType.body, Pl.text2, Modifier.padding(horizontal = PAGE_INSET, vertical = 12.dp))
 }
 
 @Composable
@@ -563,8 +554,8 @@ private fun ArtistsScreen(
 
     Column(Modifier.fillMaxSize()) {
         BackBar(onBack)
-        PlText("Исполнители", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
-        Spacer(Modifier.height(18.dp))
+        PageTitle("Исполнители")
+        Spacer(Modifier.height(14.dp))
         val artists = collection.artists
         when {
             artists == null && collection.artistsError != null ->

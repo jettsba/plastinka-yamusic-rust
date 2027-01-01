@@ -1,8 +1,6 @@
 package ru.plastinka.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,9 +21,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -40,13 +36,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.filter
 import ru.plastinka.R
@@ -60,7 +55,7 @@ import ru.plastinka.data.SearchResult
 /** Сколько треков показывает вкладка «Всё». */
 private const val ALL_TRACKS_SHOWN = 3
 
-/** Ширина плитки в ленте: квадрат 132 dp, как на макете. */
+/** Ширина плитки в ленте: квадрат 132 dp. */
 private val TILE_WIDTH = 132.dp
 
 private val TABS = listOf(
@@ -72,7 +67,7 @@ private val TABS = listOf(
 )
 
 /**
- * Вкладка «Поиск»: поле, вкладки-«таблетки» и результаты. Альбом, исполнитель и
+ * Вкладка «Поиск»: поле, переключатель типов и результаты. Альбом, исполнитель и
  * плейлист открываются внутри вкладки (стек как в «Коллекции»), «назад»
  * возвращает к результатам с прежней прокруткой.
  */
@@ -124,27 +119,25 @@ private fun SearchMain(model: AppViewModel, player: PlayerController?, onOpen: (
     val slot = slots[tab]
     val result = slot?.result
 
-    Column(Modifier.fillMaxSize().padding(top = 12.dp)) {
-        PlText("Поиск", PlType.display, modifier = Modifier.padding(horizontal = 20.dp))
+    Column(Modifier.fillMaxSize().padding(top = 14.dp)) {
+        PageTitle("Поиск")
         Spacer(Modifier.height(14.dp))
         SearchField(query, model::setQuery)
         Spacer(Modifier.height(12.dp))
         // Лента вкладок прокручивается по горизонтали; выбор переживает смену запроса.
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(TABS, key = { it.first }) { (kind, label) ->
-                Chip(label, selected = kind == tab, onClick = { model.selectSearchTab(kind) })
-            }
-        }
+        Segmented(
+            TABS.map { it.second },
+            selected = TABS.indexOfFirst { it.first == tab },
+            onSelect = { index -> TABS.getOrNull(index)?.let { model.selectSearchTab(it.first) } },
+            inset = PAGE_INSET,
+        )
         Spacer(Modifier.height(8.dp))
         when {
-            query.isBlank() -> Message("Введите запрос", null)
+            query.isBlank() -> EmptyState(R.drawable.ic_search, "Введите запрос")
             slot == null || slot.loading -> LoadingBox()
             slot.error != null -> ErrorState(slot.error) { model.retrySearch(tab) }
             result == null || (result.isEmpty && result.best == null) ->
-                Message("Ничего не нашлось", "Проверьте запрос или попробуйте другое слово")
+                EmptyState(R.drawable.ic_search, "Ничего не нашлось", "Проверьте запрос или попробуйте другое слово")
             else -> {
                 result.corrected?.let { CorrectionNote(it) }
                 if (tab == SearchKind.All) {
@@ -164,7 +157,7 @@ private fun CorrectionNote(corrected: String) {
         "Показаны результаты по запросу «$corrected»",
         PlType.secondary,
         Pl.text2,
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET, vertical = 4.dp),
         maxLines = 1,
     )
 }
@@ -340,7 +333,7 @@ internal fun LoadMoreEffect(state: LazyListState, page: Int, onMore: () -> Unit)
 @Composable
 private fun TileRow(content: LazyListScope.() -> Unit) {
     LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        contentPadding = PaddingValues(horizontal = PAGE_INSET),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         content = content,
     )
@@ -359,74 +352,59 @@ private fun ArtistTile(card: ArtistCard, onClick: () -> Unit) {
     }
 }
 
-/** Блок «ЛУЧШИЙ РЕЗУЛЬТАТ»: подпись и карточка (обложка 72, у исполнителя круглая; Play 44). */
+/** «Лучший результат»: подпись и карточка (обложка 64, у исполнителя круглая; Play 44). */
 @Composable
 private fun BestResult(best: SearchBest, onOpen: () -> Unit, onPlay: () -> Unit) {
     val cover: String?
     val title: String
     val kind: String
     val seed: String
-    val radius: androidx.compose.ui.unit.Dp
+    var radius = Radius.tile
     when (best) {
         is SearchBest.TrackHit -> {
             cover = best.track.coverUrl("200x200"); title = best.track.displayTitle; kind = "Трек"
-            seed = best.track.id; radius = 12.dp
+            seed = best.track.id
         }
         is SearchBest.AlbumHit -> {
             cover = best.card.coverUrl("200x200"); title = best.card.displayTitle; kind = "Альбом"
-            seed = best.card.id; radius = 14.dp
+            seed = best.card.id
         }
         is SearchBest.ArtistHit -> {
             cover = best.card.coverUrl("200x200"); title = best.card.name; kind = "Исполнитель"
-            seed = best.card.id; radius = 36.dp
+            seed = best.card.id; radius = 32.dp
         }
         is SearchBest.PlaylistHit -> {
             cover = best.card.coverUrl("200x200"); title = best.card.title; kind = "Плейлист"
-            seed = "${best.card.uid}:${best.card.kind}"; radius = 14.dp
+            seed = "${best.card.uid}:${best.card.kind}"
         }
     }
-    val shape = RoundedCornerShape(20.dp)
     PlText(
-        "ЛУЧШИЙ РЕЗУЛЬТАТ",
-        PlType.micro.copy(letterSpacing = 0.06.em),
-        Pl.text3,
-        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp),
+        "Лучший результат",
+        PlType.caption,
+        Pl.text2,
+        modifier = Modifier.padding(start = PAGE_INSET, top = 14.dp, bottom = 8.dp),
     )
-    Box(Modifier.padding(horizontal = 16.dp)) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Pl.surface1, shape)
-                .border(1.dp, Pl.border, shape)
-                .clickable(onClick = onOpen)
-                .padding(start = 12.dp, top = 12.dp, end = 16.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Cover(cover, seed, 72.dp, radius)
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                PlText(title, PlType.headline, maxLines = 1)
-                PlText(kind, PlType.secondary, Pl.text2, maxLines = 1)
-            }
-            Spacer(Modifier.width(14.dp))
-            PlayButton(44.dp, playing = false, onClick = onPlay)
-        }
-    }
-}
-
-@Composable
-private fun Message(title: String, hint: String?) {
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    Row(
+        Modifier
+            .padding(horizontal = PAGE_INSET)
+            .fillMaxWidth()
+            .island(Pl.surface2, Radius.card)
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlText(title, PlType.bodyStrong, Pl.text, textAlign = TextAlign.Center)
-        hint?.let { PlText(it, PlType.secondary, Pl.text2, textAlign = TextAlign.Center) }
+        Cover(cover, seed, 64.dp, radius)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            PlText(title, PlType.headline, maxLines = 1)
+            PlText(kind, PlType.secondary, Pl.text2, maxLines = 1)
+        }
+        Spacer(Modifier.width(12.dp))
+        PlayButton(44.dp, playing = false, onClick = onPlay)
     }
 }
 
+/** Поле поиска с лупой и крестиком; общее для «Поиска», «Мне нравится», настроек и замены трека. */
 @Composable
 fun SearchField(
     query: String,
@@ -434,44 +412,29 @@ fun SearchField(
     placeholder: String = "Трек или исполнитель",
 ) {
     val focus = LocalFocusManager.current
-    Row(
-        Modifier
-            .padding(horizontal = 16.dp)
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(CircleShape)
-            .background(Pl.surface2, CircleShape)
-            .border(1.dp, Pl.outline, CircleShape)
-            .padding(start = 18.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlIcon(R.drawable.ic_search, 20.dp, Pl.text3)
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.weight(1f)) {
-            BasicTextField(
-                value = query,
-                onValueChange = onChange,
-                singleLine = true,
-                textStyle = PlType.body.copy(color = Pl.text),
-                cursorBrush = SolidColor(Pl.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                modifier = Modifier.fillMaxWidth(),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) PlText(placeholder, PlType.body, Pl.text3)
-                        inner()
-                    }
-                },
-            )
-        }
-        if (query.isNotEmpty()) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable { onChange("") },
-                contentAlignment = Alignment.Center,
-            ) {
-                PlIcon(R.drawable.ic_close, 18.dp, Pl.text2)
+    PlField(
+        value = query,
+        onValueChange = onChange,
+        placeholder = placeholder,
+        modifier = Modifier.padding(horizontal = PAGE_INSET),
+        icon = R.drawable.ic_search,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        trailing = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(Radius.control))
+                        .clickable { onChange("") }
+                        .semantics { contentDescription = "Очистить" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlIcon(R.drawable.ic_close, 18.dp, Pl.text2)
+                }
             }
-        }
-    }
+        },
+    )
 }

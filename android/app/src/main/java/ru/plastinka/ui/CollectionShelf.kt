@@ -19,7 +19,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -28,7 +27,7 @@ import coil.compose.AsyncImage
 import ru.plastinka.data.ArtistCard
 
 /**
- * Полка коллекции (как на десктопе, в мобильном виде): заголовок и сетка из
+ * Полка коллекции (как на десктопе, в виде для телефона): заголовок и сетка из
  * `columns` колонок и `rows` рядов. Не поместилось — справа «Показать все»,
  * раскрытая полка показывает всё и предлагает «Свернуть». Состояние
  * раскрытия переживает прокрутку и пересоздание. Сама не прокручивается,
@@ -47,23 +46,17 @@ internal fun <T> CardShelf(
     val fits = rows * columns
     val shown = if (expanded) items else items.take(fits)
     Column {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlText(title, PlType.title, modifier = Modifier.weight(1f))
-            if (items.size > fits) {
-                Box(
-                    Modifier.height(36.dp).clip(CircleShape).clickable { expanded = !expanded }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PlText(if (expanded) "Свернуть" else "Показать все", PlType.secondaryStrong, Pl.accent)
-                }
-            }
-        }
+        SectionHeader(
+            title,
+            more = if (items.size > fits) {
+                if (expanded) "Свернуть" else "Показать все"
+            } else {
+                null
+            },
+            onMore = { expanded = !expanded },
+        )
         Spacer(Modifier.height(8.dp))
-        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.padding(horizontal = PAGE_INSET), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             for (row in shown.chunked(columns)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (item in row) card(item, Modifier.weight(1f))
@@ -78,7 +71,7 @@ internal fun <T> CardShelf(
 /** Заголовок списка под полками («Вам понравились»). */
 @Composable
 internal fun ListTitle(text: String) {
-    PlText(text, PlType.title, modifier = Modifier.padding(horizontal = 20.dp))
+    PlText(text, PlType.title, modifier = Modifier.padding(horizontal = PAGE_INSET))
 }
 
 /** Круглая плитка исполнителя: обложка на всю ширину `modifier`, имя под ней. */

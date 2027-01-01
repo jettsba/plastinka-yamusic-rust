@@ -63,12 +63,18 @@ internal fun artistNote(card: ArtistCard): String =
     card.tracksCount?.takeIf { it > 0 }?.let { tracksCount(it) } ?: "Исполнитель"
 
 /**
- * Вторая строка шапки альбома: «Альбом · 2020 · 12 треков · 45 мин». Тип виден всегда
- * (как на странице альбома на десктопе); части без данных пропускаются.
+ * Вторая строка шапки альбома: «Альбом · 2020 · 12 треков · 45 мин»; части без данных
+ * пропускаются. Без [withKind] тип не пишется: в шапке он уже стоит над названием.
  */
-internal fun albumHeaderCaption(kind: AlbumKind, year: Int?, count: Int, totalMs: Long): String =
+internal fun albumHeaderCaption(
+    kind: AlbumKind,
+    year: Int?,
+    count: Int,
+    totalMs: Long,
+    withKind: Boolean = true,
+): String =
     listOfNotNull(
-        kind.title,
+        kind.title.takeIf { withKind },
         year?.toString(),
         tracksCount(count).takeIf { count > 0 },
         durationText(totalMs).takeIf { count > 0 },
