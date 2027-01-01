@@ -46,7 +46,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use iced::animation::Animation;
-use iced::widget::{column, container, row, stack};
+#[cfg(not(target_os = "macos"))]
+use iced::widget::row;
+use iced::widget::{column, container, stack};
 use iced::window;
 use iced::{Element, Length, Size, Subscription, Task, keyboard};
 
@@ -149,16 +151,18 @@ fn test_window(mut settings: window::Settings) -> window::Settings {
 /// прозрачный и без текста, а содержимое лежит под ним: окно выглядит
 /// «без рамки», а слева сверху остаются настоящие кнопки macOS (закрыть,
 /// свернуть, полноэкранный режим). Сдвинуть их winit не умеет.
+#[cfg(target_os = "macos")]
 fn main_platform_specific() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific {
-        #[cfg(target_os = "macos")]
         title_hidden: true,
-        #[cfg(target_os = "macos")]
         titlebar_transparent: true,
-        #[cfg(target_os = "macos")]
         fullsize_content_view: true,
-        ..platform_specific()
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_platform_specific() -> window::settings::PlatformSpecific {
+    platform_specific()
 }
 
 /// Иконка окна (заголовок, панель задач, Alt+Tab). Без неё — системная.
@@ -3073,6 +3077,7 @@ impl App {
         } else {
             layers.into()
         };
+        let root = scroll::touchpad(root, self.dpi * scale);
         // Без фокуса декоративные виджеты не просят кадр сами, но конечные
         // переходы доигрывают. В свёрнутом окне (клиентская область не 0×0)
         // перерисовку не просим совсем.
@@ -3234,15 +3239,15 @@ async fn save_prefs(
 ) -> Result<(), Failure> {
     let path = AppDirs::discover()?.config_file();
     storage::blocking(move || {
-        let mut config = Config::load(&path)?;
-        prefs.write(&mut config);
-        plugins.write(&mut config.plugins);
-        config.set_equalizer(&eq);
-        wave_settings.write(&mut config.wave_settings);
-        mini_prefs.write(&mut config.mini_player);
-        config.sync = sync;
-        config.download_dir = download_dir.map(|dir| dir.to_string_lossy().into_owned());
-        config.save(&path)
+        Config::update(&path, |config| {
+            prefs.write(config);
+            plugins.write(&mut config.plugins);
+            config.set_equalizer(&eq);
+            wave_settings.write(&mut config.wave_settings);
+            mini_prefs.write(&mut config.mini_player);
+            config.sync = sync;
+            config.download_dir = download_dir.map(|dir| dir.to_string_lossy().into_owned());
+        })
     })
     .await
     .map_err(Failure::from)
@@ -3278,9 +3283,9 @@ impl WhatsNewStart {
 async fn mark_whats_new_seen() -> Result<(), Failure> {
     let path = AppDirs::discover()?.config_file();
     storage::blocking(move || {
-        let mut config = Config::load(&path)?;
-        config.whats_new_seen = Some(env!("CARGO_PKG_VERSION").to_owned());
-        config.save(&path)
+        Config::update(&path, |config| {
+            config.whats_new_seen = Some(env!("CARGO_PKG_VERSION").to_owned());
+        })
     })
     .await
     .map_err(Failure::from)
@@ -3298,12 +3303,10 @@ async fn prepare_login(
 ) -> Result<(Arc<LoginSetup>, Arc<DeviceCode>), Failure> {
     let config_path = AppDirs::discover()?.config_file();
     let (config, device_id) = storage::blocking(move || {
-        let mut config = Config::load(&config_path)?;
-        let (device_id, created) = config.ensure_device_id();
-        if created {
-            config.save(&config_path)?;
-        }
-        Ok((config, device_id))
+        Config::update(&config_path, |config| {
+            let (device_id, _) = config.ensure_device_id();
+            (config.clone(), device_id)
+        })
     })
     .await?;
     let store = storage::blocking(|| {

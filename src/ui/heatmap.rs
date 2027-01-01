@@ -334,7 +334,7 @@ mod tests {
             labels: Vec::new(),
             columns: 2,
             hovered: None,
-            on_hover: Box::new(|_| App::Minimize),
+            on_hover: Box::new(|_| App::Noop),
         };
         let g = Geometry::new(600.0, 2);
         let (ox, oy) = g.origin();

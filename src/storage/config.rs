@@ -4,12 +4,18 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::StorageError;
 use crate::player::eq::{BANDS, CustomPreset, EqState, GAIN_LIMIT, PresetId, preset_by_key};
+
+/// Очередь на изменение файла настроек. При запуске его правят сразу несколько
+/// фоновых задач (первый вход, «Что нового», настройки окна): без очереди они
+/// пишут в один временный файл и затирают изменения друг друга.
+static UPDATING: Mutex<()> = Mutex::new(());
 
 /// Настройки приложения.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -482,9 +488,23 @@ impl Config {
         })
     }
 
+    /// Читает настройки, меняет их через `change` и сохраняет, если что-то
+    /// изменилось. Всё под одной блокировкой, поэтому одновременные изменения
+    /// складываются. Возвращает то, что вернул `change`.
+    pub fn update<T>(path: &Path, change: impl FnOnce(&mut Self) -> T) -> Result<T, StorageError> {
+        let _guard = UPDATING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut config = Self::load(path)?;
+        let before = config.clone();
+        let result = change(&mut config);
+        if config != before {
+            config.save(path)?;
+        }
+        Ok(result)
+    }
+
     /// Сохраняет настройки через временный файл, чтобы при сбое не остался
-    /// обрезанный `config.toml`.
-    pub fn save(&self, path: &Path) -> Result<(), StorageError> {
+    /// обрезанный `config.toml`. Снаружи — только через [`Config::update`].
+    fn save(&self, path: &Path) -> Result<(), StorageError> {
         let text = toml::to_string(self)?;
         let io_error = |source| StorageError::ConfigIo {
             path: path.to_path_buf(),
@@ -493,7 +513,9 @@ impl Config {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(io_error)?;
         }
-        let tmp = path.with_extension("toml.tmp");
+        // Имя своё у каждого процесса: `Plastinka login` в терминале может
+        // писать настройки одновременно с открытым окном.
+        let tmp = path.with_extension(format!("toml.{}.tmp", std::process::id()));
         fs::write(&tmp, text).map_err(io_error)?;
         fs::rename(&tmp, path).map_err(io_error)
     }
@@ -624,6 +646,34 @@ mod tests {
         assert_eq!(loaded, config);
         assert_eq!(loaded.close_to_tray, Some(false));
         assert_eq!(loaded.ensure_device_id(), (id, false));
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn simultaneous_updates_do_not_lose_each_other() {
+        let path = temp_config_path();
+        for _ in 0..50 {
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    start.wait();
+                    Config::update(&path, Config::ensure_device_id).unwrap();
+                });
+                scope.spawn(|| {
+                    start.wait();
+                    Config::update(&path, |config| {
+                        config.whats_new_seen = Some("1.0.4".to_owned());
+                    })
+                    .unwrap();
+                });
+            });
+            let config = Config::load(&path).unwrap();
+            assert!(config.device_id.is_some());
+            assert_eq!(config.whats_new_seen.as_deref(), Some("1.0.4"));
+            fs::remove_file(&path).unwrap();
+        }
         if let Some(dir) = path.parent() {
             let _ = fs::remove_dir_all(dir);
         }

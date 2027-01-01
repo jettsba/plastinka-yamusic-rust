@@ -14,7 +14,9 @@ use super::anim;
 use super::library;
 use super::scroll;
 
-use super::icons::{Icon, icon, spinner};
+#[cfg(not(target_os = "macos"))]
+use super::icons::icon;
+use super::icons::{Icon, spinner};
 use super::theme::{self, Style};
 use super::widgets::{self, Kind, Size};
 use super::{Dialog, FailureKind, Message, Problem};

@@ -186,6 +186,8 @@ mod tests {
         let backup = dirs.backup_dir();
         assert!(backup.to_string_lossy().to_lowercase().contains(&name));
         assert!(backup.ends_with("backup"));
+        // В macOS настройки и данные лежат в одном каталоге Application Support.
+        #[cfg(not(target_os = "macos"))]
         assert!(!backup.starts_with(dirs.config_dir()));
         assert!(!dirs.config_dir().starts_with(&backup));
     }
