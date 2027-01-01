@@ -326,16 +326,37 @@ pub const CHOICE_RADIUS: f32 = 9.0;
 /// Таблетка выбора (настройки волны, пресеты эквалайзера): выбранная залита
 /// акцентом.
 pub fn choice<'a>(title: String, selected: bool, on_press: Message) -> Element<'a, Message> {
+    choice_pill(title, selected, on_press, Length::Shrink, 12)
+}
+
+/// Таблетка выбора в сетке: занимает свою долю строки, подпись по центру.
+pub fn choice_cell<'a>(title: String, selected: bool, on_press: Message) -> Element<'a, Message> {
+    choice_pill(title, selected, on_press, Length::Fill, CHOICE_CELL_PAD)
+}
+
+/// Поле у подписи в [`choice_cell`].
+pub const CHOICE_CELL_PAD: u16 = 8;
+
+fn choice_pill<'a>(
+    title: String,
+    selected: bool,
+    on_press: Message,
+    width: Length,
+    pad: u16,
+) -> Element<'a, Message> {
     let color = if selected {
         theme::on_accent()
     } else {
         theme::text_primary()
     };
-    let pill =
-        button(container(theme::line(title, Style::SecondaryMedium, color)).center_y(CHOICE))
-            .padding([0, 12])
-            .style(|_, _| button::Style::default())
-            .on_press(on_press);
+    let caption = container(theme::line(title, Style::SecondaryMedium, color))
+        .center_x(width)
+        .center_y(CHOICE);
+    let pill = button(caption)
+        .width(width)
+        .padding([0, pad])
+        .style(|_, _| button::Style::default())
+        .on_press(on_press);
     let (idle, hovered) = choice_fill(selected);
     anim::hover_fill(pill, idle, hovered, CHOICE_RADIUS).into()
 }

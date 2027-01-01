@@ -12,7 +12,7 @@ use crate::storage::config::WaveConfig;
 
 /// «Моя волна».
 const WAVE_SEED: &str = "user:onyourwave";
-/// Сколько занятий берём из списка станций.
+/// Сколько занятий берём из ответа.
 const MAX_ACTIVITIES: usize = 60;
 
 /// Занятие: станция `activity:{tag}`. Подпись приходит от сервиса.
@@ -181,20 +181,23 @@ pub fn safe_tag(tag: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// Занятия из ответа `GET /rotor/stations/list`: станции типа `activity`.
-/// Непонятный элемент пропускается, повторы отбрасываются.
+/// Занятия из ответа `GET /rotor/wave/settings`: станции типа `activity` в
+/// `blocks[].items[]`, в порядке сервиса. Непонятный элемент пропускается,
+/// повторы отбрасываются.
 pub fn parse_activities(status: StatusCode, body: &str) -> Result<Vec<Activity>, ApiError> {
     check_status(status)?;
     let envelope: Value = serde_json::from_str(body).map_err(|_| ApiError::InvalidResponse)?;
-    let items = envelope
+    let blocks = envelope
         .get("result")
+        .and_then(|result| result.get("blocks"))
         .and_then(Value::as_array)
         .ok_or(ApiError::InvalidResponse)?;
+    let stations = blocks
+        .iter()
+        .filter_map(|block| block.get("items").and_then(Value::as_array))
+        .flatten();
     let mut activities: Vec<Activity> = Vec::new();
-    for item in items {
-        let Some(station) = item.get("station") else {
-            continue;
-        };
+    for station in stations {
         let id = station.get("id");
         let kind = id.and_then(|id| id.get("type")).and_then(Value::as_str);
         let tag = id.and_then(|id| id.get("tag")).and_then(Value::as_str);
@@ -348,17 +351,22 @@ mod tests {
 
     #[test]
     fn activities_are_parsed_softly() {
-        let body = r#"{"result":[
-            {"station":{"id":{"type":"activity","tag":"work-background"},"name":"Работа"}},
-            {"station":{"id":{"type":"mood","tag":"winter"},"name":"Зимнее"}},
-            {"station":{"id":{"type":"activity","tag":"workout"},"name":"  Тренировка "}},
-            {"station":{"id":{"type":"activity","tag":"workout"},"name":"Повтор"}},
-            {"station":{"id":{"type":"activity","tag":"bad tag"},"name":"Плохой"}},
-            {"station":{"id":{"type":"activity","tag":"noname"}}},
-            {"station":{"id":{"type":"activity","tag":"sleep"},"name":"Сон"}},
-            {"нет":"станции"},
-            "мусор"
-        ]}"#;
+        let body = r#"{"result":{"blocks":[
+            {"type":"contexts","items":[
+                {"id":{"type":"activity","tag":"work-background"},"name":"Работа"},
+                {"id":{"type":"mood","tag":"winter"},"name":"Зимнее"},
+                {"id":{"type":"activity","tag":"workout"},"name":"  Тренировка "},
+                {"id":{"type":"activity","tag":"workout"},"name":"Повтор"},
+                {"id":{"type":"activity","tag":"bad tag"},"name":"Плохой"},
+                {"id":{"type":"activity","tag":"noname"}},
+                {"нет":"станции"},
+                "мусор"
+            ]},
+            {"type":"без списка"},
+            {"type":"contexts","items":[
+                {"id":{"type":"activity","tag":"sleep"},"name":"Сон"}
+            ]}
+        ]}}"#;
         let activities = parse_activities(StatusCode::OK, body).unwrap();
         assert_eq!(
             activities,
@@ -385,11 +393,11 @@ mod tests {
             Err(ApiError::InvalidResponse)
         ));
         assert!(matches!(
-            parse_activities(StatusCode::OK, r#"{"result":{}}"#),
+            parse_activities(StatusCode::OK, r#"{"result":[]}"#),
             Err(ApiError::InvalidResponse)
         ));
         assert_eq!(
-            parse_activities(StatusCode::OK, r#"{"result":[]}"#).unwrap(),
+            parse_activities(StatusCode::OK, r#"{"result":{"blocks":[]}}"#).unwrap(),
             vec![]
         );
     }

@@ -1857,35 +1857,34 @@ impl Library {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let mut groups = column![].spacing(14);
+        let (left, top, width, height) = menu_bounds(window, sidebar + self.panel_width / 2.0);
+        let room = width - 2.0 * MENU_PAD;
+        let mut groups = column![].spacing(16);
         // Занятия — только если список получен.
         if let Stations::Ready(activities) = &self.wave.stations
             && !activities.is_empty()
         {
-            let mut pills = vec![widgets::choice(
+            let chosen = settings.activity.as_ref();
+            // Выбранное раньше занятие сервис мог убрать из списка: показываем
+            // его, пока выбор не сменят, — волна ведь играет по нему.
+            let gone = chosen.filter(|chosen| activities.iter().all(|a| a.tag != chosen.tag));
+            let mut pills = vec![(
                 "Любое".to_owned(),
-                settings.activity.is_none(),
+                chosen.is_none(),
                 pick(Pick::Activity(None)),
             )];
-            for activity in activities {
-                let selected = settings
-                    .activity
-                    .as_ref()
-                    .is_some_and(|chosen| chosen.tag == activity.tag);
-                pills.push(widgets::choice(
+            for activity in activities.iter().chain(gone) {
+                pills.push((
                     activity.name.clone(),
-                    selected,
+                    chosen.is_some_and(|chosen| chosen.tag == activity.tag),
                     pick(Pick::Activity(Some(activity.clone()))),
                 ));
             }
-            groups = groups.push(group("Занятие", pills));
+            groups = groups.push(group("Занятие", pills, room));
         } else if matches!(self.wave.stations, Stations::Loading) {
             // Список ещё едет: место под него занято сразу, чтобы меню не
             // вырастало у пользователя на глазах.
-            let pills = PLACEHOLDER_PILLS
-                .iter()
-                .map(|&width| placeholder_pill(width));
-            groups = groups.push(group("Занятие", pills.collect()));
+            groups = groups.push(placeholder_group("Занятие", room));
         }
         groups = groups
             .push(group(
@@ -1897,6 +1896,7 @@ impl Library {
                     Diversity::title,
                     |value| pick(Pick::Diversity(value)),
                 ),
+                room,
             ))
             .push(group(
                 "Настроение",
@@ -1907,6 +1907,7 @@ impl Library {
                     Mood::title,
                     |value| pick(Pick::Mood(value)),
                 ),
+                room,
             ))
             .push(group(
                 "Язык",
@@ -1917,6 +1918,7 @@ impl Library {
                     Language::title,
                     |value| pick(Pick::Language(value)),
                 ),
+                room,
             ));
         let reset = widgets::action(
             Kind::Secondary,
@@ -1935,19 +1937,22 @@ impl Library {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let (left, top, width, height) = menu_bounds(window, sidebar + self.panel_width / 2.0);
+        // Поля у каждой части свои: полоса прокрутки ложится в правое поле, и
+        // строки таблеток кончаются там же, где заголовок и «Сбросить».
+        let inset = |part: Element<'static, App>| container(part).padding([0.0, MENU_PAD]);
         let groups = scroll::smooth(
-            iced::widget::scrollable(container(groups).padding(iced::Padding::default().right(6)))
+            iced::widget::scrollable(container(groups).padding([0.0, MENU_PAD]))
                 .width(Length::Fill)
-                .direction(scroll::bar(0.0))
+                .direction(scroll::bar(scroll::EDGE))
                 .style(scroll::thin),
         );
-        let content = anim::motion(column![header, groups, footer].spacing(12))
-            .reveal(theme::popover(), frame.content);
+        let content =
+            anim::motion(column![inset(header.into()), groups, inset(footer.into())].spacing(12))
+                .reveal(theme::popover(), frame.content);
         let card = container(content)
             .width(width)
             .max_height(height)
-            .padding([12, 16])
+            .padding([12, 0])
             .style(move |_| widgets::menu_card(frame));
         let card =
             anim::motion(iced::widget::opaque(card)).offset(0.0, -7.0 * (1.0 - frame.motion));
@@ -1973,7 +1978,10 @@ impl Library {
 /// Отступ таблетки источника от верха страницы и её высота.
 const HEAD_INSET: f32 = 16.0;
 const HEAD_HEIGHT: f32 = 36.0;
-const WAVE_MENU_WIDTH: f32 = 560.0;
+/// Ширина меню: в неё «Любое» и пять занятий встают одной строкой.
+const WAVE_MENU_WIDTH: f32 = 680.0;
+/// Поле по бокам меню.
+const MENU_PAD: f32 = 16.0;
 const WAVE_MENU_MARGIN: f32 = 10.0;
 const TITLE_BAR: f32 = crate::ui::gate::TITLE_BAR_HEIGHT;
 
@@ -1988,31 +1996,77 @@ fn menu_bounds(window: iced::Size, center: f32) -> (f32, f32, f32, f32) {
     (left, top, width, height)
 }
 
-/// Группа таблеток с подписью.
-fn group<'a>(title: &'a str, pills: Vec<Element<'a, App>>) -> Element<'a, App> {
+/// Таблетка меню: подпись, выбрана ли, что отправить по щелчку.
+type Pill = (String, bool, App);
+
+/// Группа таблеток с подписью в ширине `room`.
+fn group<'a>(title: &'a str, pills: Vec<Pill>, room: f32) -> Element<'a, App> {
+    let chars = pills
+        .iter()
+        .map(|(caption, ..)| caption.chars().count())
+        .max()
+        .unwrap_or_default();
+    let rows = grid(pills.len(), pill_width(chars), room);
+    let cells = pills
+        .into_iter()
+        .map(|(caption, selected, on_press)| widgets::choice_cell(caption, selected, on_press));
+    titled(title, rows, cells)
+}
+
+/// Заголовок и строки ячеек: в каждой строке они равной ширины и занимают её
+/// целиком, поэтому края у всех групп ровные.
+fn titled<'a>(
+    title: &'a str,
+    rows: Vec<usize>,
+    mut cells: impl Iterator<Item = Element<'a, App>>,
+) -> Element<'a, App> {
+    let mut lines = column![].spacing(PILL_GAP);
+    for count in rows {
+        lines = lines.push(row(cells.by_ref().take(count)).spacing(PILL_GAP));
+    }
     column![
         theme::line(title, Style::Secondary, theme::text_secondary()),
-        row(pills).spacing(6).wrap().vertical_spacing(6),
+        lines,
     ]
     .spacing(8)
     .into()
 }
 
+/// Промежуток между таблетками.
+const PILL_GAP: f32 = 6.0;
+/// Ширина знака подписи таблетки, с запасом: самая широкая подпись видна
+/// целиком.
+const PILL_CHAR: f32 = 8.6;
+
+/// Сколько места нужно таблетке с подписью в `chars` знаков.
+fn pill_width(chars: usize) -> f32 {
+    chars as f32 * PILL_CHAR + 2.0 * f32::from(widgets::CHOICE_CELL_PAD)
+}
+
+/// Сколько таблеток в каждой строке, если их `count`, самой широкой нужно
+/// `widest`, а места — `room`. Строк как можно меньше, таблетки поделены между
+/// ними поровну, с разницей не больше одной.
+fn grid(count: usize, widest: f32, room: f32) -> Vec<usize> {
+    let fits = |cells: usize| cells as f32 * (widest + PILL_GAP) - PILL_GAP <= room;
+    let per_row = (1..=count).rev().find(|&cells| fits(cells)).unwrap_or(1);
+    let rows = count.div_ceil(per_row).max(1);
+    let (base, extra) = (count / rows, count % rows);
+    (0..rows)
+        .map(|row| base + usize::from(row < extra))
+        .collect()
+}
+
 /// Таблетки выбора из `all` и «по умолчанию» первой.
-fn choices<'a, T: Copy + PartialEq>(
-    none: &'a str,
+fn choices<T: Copy + PartialEq>(
+    none: &str,
     current: Option<T>,
     all: &'static [T],
     title: fn(T) -> &'static str,
     message: impl Fn(Option<T>) -> App,
-) -> Vec<Element<'a, App>> {
-    let mut pills = vec![widgets::choice(
-        none.to_owned(),
-        current.is_none(),
-        message(None),
-    )];
+) -> Vec<Pill> {
+    let mut pills = vec![(none.to_owned(), current.is_none(), message(None))];
     for value in all {
-        pills.push(widgets::choice(
+        pills.push((
             title(*value).to_owned(),
             current == Some(*value),
             message(Some(*value)),
@@ -2021,19 +2075,24 @@ fn choices<'a, T: Copy + PartialEq>(
     pills
 }
 
-/// Ширины таблеток-заглушек раздела «Занятие», пока список грузится: «Любое»
-/// и примерно столько занятий, сколько обычно приходит.
-const PLACEHOLDER_PILLS: [f32; 9] = [72.0, 104.0, 92.0, 118.0, 86.0, 110.0, 96.0, 124.0, 80.0];
+/// Сколько таблеток-заглушек в «Занятии», пока список грузится («Любое» и
+/// пять занятий, как обычно приходит), и длина самой широкой («Просыпаюсь»).
+const PLACEHOLDER_PILLS: usize = 6;
+const PLACEHOLDER_CHARS: usize = 10;
 
-/// Таблетка-заглушка той же высоты, что [`widgets::choice`]: неактивная, без
-/// подписи.
-fn placeholder_pill<'a>(width: f32) -> Element<'a, App> {
-    widgets::block(
-        width,
-        widgets::CHOICE,
-        theme::surface_3(),
-        widgets::CHOICE_RADIUS,
-    )
+/// Группа таблеток-заглушек той же высоты, что [`group`]: неактивные, без
+/// подписей.
+fn placeholder_group<'a>(title: &'a str, room: f32) -> Element<'a, App> {
+    let rows = grid(PLACEHOLDER_PILLS, pill_width(PLACEHOLDER_CHARS), room);
+    let cells = std::iter::repeat_with(|| {
+        widgets::block(
+            Length::Fill,
+            widgets::CHOICE,
+            theme::surface_3(),
+            widgets::CHOICE_RADIUS,
+        )
+    });
+    titled(title, rows, cells)
 }
 
 /// Курсор-«рука» над кнопкой.
@@ -2303,6 +2362,82 @@ mod tests {
         let (x, y, w, h) = menu_bounds(iced::Size::new(480.0, 300.0), 350.0);
         assert!(x >= 0.0 && x + w <= 480.0);
         assert!(y + h <= 300.0 && h >= 190.0);
+    }
+
+    // Уронит: занятия, которые в широком меню не встают одной строкой, и
+    // неравные строки в узком.
+    #[test]
+    fn pills_fill_even_rows() {
+        let room = WAVE_MENU_WIDTH - 2.0 * MENU_PAD;
+        // «Любое» и пять занятий («Просыпаюсь»), характер («По умолчанию»).
+        assert_eq!(grid(6, pill_width(10), room), [6]);
+        assert_eq!(grid(4, pill_width(12), room), [4]);
+        // Узкое окно: строки почти равные.
+        assert_eq!(grid(6, pill_width(10), 428.0), [3, 3]);
+        assert_eq!(grid(5, pill_width(9), 428.0), [3, 2]);
+        assert_eq!(grid(4, pill_width(12), 428.0), [2, 2]);
+        // Совсем тесно — по одной; пустая группа не падает.
+        assert_eq!(grid(3, pill_width(12), 60.0), [1, 1, 1]);
+        assert_eq!(grid(0, pill_width(0), 60.0), [0]);
+    }
+
+    // Уронит: подпись, которой не хватает отведённой ширины (стояла бы с «…»).
+    #[test]
+    fn pill_captions_fit_their_cells() {
+        use iced::advanced::graphics::text::font_system;
+        use iced::advanced::text::{self, Paragraph as _};
+        type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
+
+        for font in theme::FONTS {
+            font_system()
+                .write()
+                .unwrap()
+                .load_font(std::borrow::Cow::Borrowed(font));
+        }
+        let (size, line, font) = Style::SecondaryMedium.metrics();
+        let measure = |caption: &str| {
+            Paragraph::with_text(text::Text {
+                content: caption,
+                bounds: iced::Size::new(f32::INFINITY, line),
+                size: iced::Pixels(size),
+                line_height: text::LineHeight::Absolute(iced::Pixels(line)),
+                font,
+                align_x: text::Alignment::Left,
+                align_y: iced::alignment::Vertical::Top,
+                shaping: text::Shaping::default(),
+                wrapping: text::Wrapping::None,
+            })
+            .min_width()
+        };
+        fn titles<T: Copy>(
+            none: &'static str,
+            all: &[T],
+            title: fn(T) -> &'static str,
+        ) -> Vec<&'static str> {
+            let titles = all.iter().map(|value| title(*value));
+            std::iter::once(none).chain(titles).collect()
+        }
+        let activities = vec![
+            "Любое",
+            "Просыпаюсь",
+            "В дороге",
+            "Работаю",
+            "Тренируюсь",
+            "Засыпаю",
+        ];
+        for group in [
+            activities,
+            titles("По умолчанию", Diversity::ALL, Diversity::title),
+            titles("Любое", Mood::ALL, Mood::title),
+            titles("Любой", Language::ALL, Language::title),
+        ] {
+            let chars = group.iter().map(|caption| caption.chars().count()).max();
+            let room = pill_width(chars.unwrap()) - 2.0 * f32::from(widgets::CHOICE_CELL_PAD);
+            for caption in group {
+                let width = measure(caption);
+                assert!(width <= room, "{caption}: {width} > {room}");
+            }
+        }
     }
 
     #[test]

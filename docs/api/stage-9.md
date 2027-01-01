@@ -353,8 +353,21 @@ rotor/station/{type:tag}/info`, ответ `[Rotor]` (**у крейта `type:ta
 `RotorSettings` описывают только настройки при `user:onyourwave`). Реализовано
 **вместо**: `["activity:{tag}", настройки…]`; если вживую сервер отвергнет или
 проигнорирует настройки при занятии, пробовать `["user:onyourwave",
-"activity:{tag}", …]`. Список занятий — `GET /rotor/stations/list?language=ru`
-(станции с `station.id.type == "activity"`, подпись — `station.name`).
+"activity:{tag}", …]`.
+
+**Список занятий — `GET /rotor/wave/settings?language=ru`** (проверено запросом
+без токена 2027-01-01, ответ 18 КБ): то, что показывает «Настроить» в
+официальном клиенте. `result.blocks[].items[]` — станции без обёртки `station`:
+`{"id":{"type":"activity","tag":"wake-up"},"name":"Просыпаюсь",…}`. Пришли
+`wake-up` «Просыпаюсь», `road-trip` «В дороге», `work-background` «Работаю»,
+`workout` «Тренируюсь», `fall-asleep` «Засыпаю» — те же пять занятий называет
+инструкция Яндекса (inclusion.yandex.ru/tutorials/music-android).
+`result.settingRestrictions.{diversity,moodEnergy,language}.possibleValues[]` —
+значения с подписями и готовым `serializedSeed`; с нашими seeds совпадают все.
+Раньше список брали из `GET /rotor/stations/list` (2 МБ): там общий каталог, и в
+меню попадали `run`, `driving`, `party`, `romantic-date`, `beloved`, `sex`,
+`study-background`, которых в настройках волны у Яндекса нет.
+
 Выбор хранится в `config.toml` (`[wave_settings]`). Пример:
 `{"seeds":["user:onyourwave","settingMoodEnergy:calm","settingDiversity:favorite"],...}`.
 Смена настроек = **новая сессия** (очередь отбрасывается). Записи в аккаунт
@@ -674,8 +687,9 @@ MarshalX]**: `application/x-www-form-urlencoded`, имена с дефисами
 - rotor: `dashboard` и `list` — реальные `type`/`tag` настроений и занятий,
   `restrictions2.possibleValues`, `idForFrom` у не-«Моей волны» станций,
   принимает ли `session/new` настроения в `seeds` и совпадает ли формат
-  `from` в событиях; формат seeds `settingMoodEnergy:`/`settingDiversity:`/`settingLanguage:`/
-  `activity:{tag}` в `session/new` вживую не проверен;
+  `from` в событиях; `session/new` с `activity:{tag}` и настройками вместе
+  вживую не проверен (формат самих seeds настроек подтверждает `serializedSeed`
+  из `wave/settings`);
 - история: формат `music-history` и поля формы `play-audio` (имена, `from`, нужен ли `play-audio` у волны), принимает ли сервер `from=plastinka`;
 - souvlaki: SMTC при окне iced на Windows (оверлей показывает название и
   обложку, кнопки доходят, имя приложения), MPRIS на CachyOS (GNOME/KDE,

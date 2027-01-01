@@ -135,9 +135,10 @@ pub async fn start_wave_seeds(
     }
 }
 
-/// Занятия для меню волны: станции типа `activity` из
-/// `GET /rotor/stations/list?language=ru`. Не загрузились — вызывающий
-/// скрывает раздел, остальное меню работает.
+/// Занятия для меню волны из `GET /rotor/wave/settings?language=ru` — тот же
+/// список, что в настройках волны официального клиента. В общем каталоге
+/// (`/rotor/stations/list`) есть и станции, которых там нет. Не загрузились —
+/// вызывающий скрывает раздел, остальное меню работает.
 pub async fn fetch_activities(
     http: &reqwest::Client,
     token: &str,
@@ -147,7 +148,7 @@ pub async fn fetch_activities(
         return parse_activities(status, &text);
     }
     let response = http
-        .get(format!("{API_BASE}/rotor/stations/list?language=ru"))
+        .get(format!("{API_BASE}/rotor/wave/settings?language=ru"))
         .header(AUTHORIZATION, auth_header(token)?)
         .header("X-Yandex-Music-Client", MUSIC_CLIENT)
         .send()
@@ -428,16 +429,16 @@ mod fixtures {
         Stations,
     }
 
-    /// Список станций: несколько занятий и чужие станции (их отсев тоже
+    /// Настройки волны: занятия, как у сервиса, и чужая станция (её отсев тоже
     /// проверяется).
-    const STATIONS: &str = r#"{"result":[
-        {"station":{"id":{"type":"activity","tag":"work-background"},"name":"Работа"}},
-        {"station":{"id":{"type":"mood","tag":"winter"},"name":"Зимнее"}},
-        {"station":{"id":{"type":"activity","tag":"workout"},"name":"Тренировка"}},
-        {"station":{"id":{"type":"activity","tag":"road-trip"},"name":"В дороге"}},
-        {"station":{"id":{"type":"activity","tag":"fall-asleep"},"name":"Засыпание"}},
-        {"station":{"id":{"type":"genre","tag":"rock"},"name":"Рок"}}
-    ]}"#;
+    const STATIONS: &str = r#"{"result":{"blocks":[{"type":"contexts","items":[
+        {"id":{"type":"activity","tag":"wake-up"},"name":"Просыпаюсь"},
+        {"id":{"type":"activity","tag":"road-trip"},"name":"В дороге"},
+        {"id":{"type":"activity","tag":"work-background"},"name":"Работаю"},
+        {"id":{"type":"activity","tag":"workout"},"name":"Тренируюсь"},
+        {"id":{"type":"activity","tag":"fall-asleep"},"name":"Засыпаю"},
+        {"id":{"type":"genre","tag":"rock"},"name":"Рок"}
+    ]}]}}"#;
 
     pub fn reply(name: &str, call: &Call) -> Option<(StatusCode, String)> {
         if !NAMES.contains(&name) {
@@ -676,7 +677,13 @@ mod tests {
             .collect();
         assert_eq!(
             tags,
-            vec!["work-background", "workout", "road-trip", "fall-asleep"]
+            vec![
+                "wake-up",
+                "road-trip",
+                "work-background",
+                "workout",
+                "fall-asleep"
+            ]
         );
         let (status, body) = fixtures::reply("stations-503", &fixtures::Call::Stations).unwrap();
         assert!(matches!(
