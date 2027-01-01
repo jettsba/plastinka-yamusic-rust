@@ -796,25 +796,34 @@ impl<'a, Message: 'a> From<Glide<'a, Message>> for Element<'a, Message> {
 /// На сколько диалог поднимается, пока проявляется.
 pub const DIALOG_RISE: f32 = 8.0;
 
-/// Содержимое проявляется, когда впервые попадает в окно: для диалогов,
-/// которые живут, пока открыты, и своей анимации не хранят. Ведёт себя как
-/// [`Popover`] на открытии.
+/// Содержимое проявляется, когда впервые попадает в окно, и тает, когда его
+/// закрыли ([`Appear::open`]): для диалогов, которые своей анимации не хранят.
+/// Ведёт себя как [`Popover`].
 pub fn appear<'a, Message>(content: impl Into<Element<'a, Message>>) -> Appear<'a, Message> {
     Appear {
         content: content.into(),
         rise: 0.0,
+        open: true,
     }
 }
 
 pub struct Appear<'a, Message> {
     content: Element<'a, Message>,
     rise: f32,
+    open: bool,
 }
 
 impl<Message> Appear<'_, Message> {
     /// Поднимается на место с `rise` пикселей ниже.
     pub fn rise(mut self, rise: f32) -> Self {
         self.rise = rise;
+        self
+    }
+
+    /// `false` — содержимое закрыли: оно тает и ничего не нажимает. Держать
+    /// его в окне надо ещё [`POPOVER`].
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
         self
     }
 }
@@ -835,6 +844,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Appear<'_, Message> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let AppearState(animation) = tree.state.downcast_mut();
+        if animation.value() != self.open {
+            animation.go_mut(self.open, Instant::now());
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -869,7 +882,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Appear<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        if let Some(child) = tree.children.first_mut() {
+        if self.open
+            && let Some(child) = tree.children.first_mut()
+        {
             self.content.as_widget_mut().update(
                 child, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
@@ -898,6 +913,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Appear<'_, Message> {
         let content = self.content.as_widget();
         let AppearState(animation) = tree.state.downcast_ref();
         let frame = Popover::at(animation, Instant::now());
+        if !frame.visible() {
+            return;
+        }
         if frame.fade >= 1.0 {
             content.draw(child, renderer, theme, style, layout, cursor, viewport);
             return;

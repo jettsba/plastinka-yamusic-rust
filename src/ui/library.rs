@@ -771,6 +771,8 @@ pub struct Library {
     /// Диалоги меню трека и список «Не нравится».
     tm: track_menu::State,
     replace: Option<Replace>,
+    /// Диалог, который закрыли только что: тает.
+    leaving: Option<track_menu::Leaving>,
     /// Трек, который включили вручную: Slopless его не пропускает.
     chosen: Option<String>,
     /// «Моя волна»: сессия, данные очереди, события обратной связи.
@@ -1103,6 +1105,7 @@ impl Library {
             menu: None,
             tm: track_menu::State::new(),
             replace: None,
+            leaving: None,
             chosen: None,
             wave: Wave::new(),
             lyrics: lyrics::State::new(),
