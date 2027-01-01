@@ -169,12 +169,16 @@ impl Icon {
 }
 
 /// Иконка размера `size` в цвете `color`. iced перекрашивает всю картинку,
-/// поэтому `currentColor` в файлах не мешает.
+/// поэтому `currentColor` в файлах не мешает. Альфу цвета iced у картинок не
+/// учитывает и держит отдельную картинку на каждый цвет, поэтому прозрачность
+/// передаём отдельно.
 pub fn icon(icon: Icon, size: f32, color: Color) -> Svg<'static> {
+    let solid = Color { a: 1.0, ..color };
     iced::widget::svg(svg::Handle::from_memory(icon.bytes()))
         .width(size)
         .height(size)
-        .style(move |_, _| svg::Style { color: Some(color) })
+        .opacity(color.a)
+        .style(move |_, _| svg::Style { color: Some(solid) })
 }
 
 /// Спиннер: иконка, повёрнутая на угол `turn` (доля оборота, 0..1).

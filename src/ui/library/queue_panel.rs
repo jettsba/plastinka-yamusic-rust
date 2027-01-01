@@ -6,12 +6,14 @@
 
 use std::sync::Arc;
 
-use iced::widget::{Space, button, column, container, row, scrollable};
-use iced::{Alignment, Border, Color, Element, Length, Padding, Task};
+use iced::widget::{button, column, container, row, scrollable, stack};
+use iced::{Alignment, Border, Element, Length, Padding, Task};
 
+use super::super::anim;
 use super::super::covers::Covers;
 use super::super::icons::Icon;
 use super::super::queue::{ListKey, Queue};
+use super::super::rail;
 use super::super::scroll;
 use super::super::theme::{self, Style};
 use super::super::widgets;
@@ -24,17 +26,26 @@ use crate::api::Track;
 pub const UPCOMING: usize = 1;
 /// Прокручиваемый список панели.
 const QUEUE_ID: &str = "queue-panel";
-/// Промежуток между разделами.
-const SECTION_GAP: f32 = 12.0;
-/// Высота строки, заголовка раздела и промежутка вместе с отступом 2 px
-/// между элементами списка: по ним считается прокрутка к «Сейчас играет».
-const ROW_STRIDE: f32 = 54.0;
-const HEADER_STRIDE: f32 = 34.0;
-const GAP_STRIDE: f32 = SECTION_GAP + 2.0;
-/// Боковой отступ списка.
-const PAD: f32 = 16.0;
+/// Высота строки и заголовка раздела: по ним считается прокрутка к «Сейчас
+/// играет».
+const ROW: f32 = 56.0;
+const SECTION: f32 = 36.0;
+/// Поля списка и строки внутри него, промежуток между частями строки.
+const PAD: f32 = 12.0;
+const ROW_PAD: f32 = 8.0;
+const GAP: f32 = 12.0;
 /// Сторона обложки в строке.
-const COVER: f32 = 40.0;
+const COVER: f32 = 44.0;
+/// Насколько видны обложки уже сыгранного.
+const PAST_COVER: f32 = 0.6;
+
+/// Какая это строка: уже сыграна, звучит, следующая.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Past,
+    Now,
+    Next,
+}
 
 impl Library {
     /// Номера треков, которые идут дальше (до [`UPCOMING`]): с учётом
@@ -126,19 +137,22 @@ impl Library {
                 None,
             );
         };
-        let mut list = column![].spacing(2);
+        let mut list = column![];
         let recent = self.recent_tracks();
         if !recent.is_empty() {
             list = list.push(section("Недавно играли"));
             for (index, track) in recent.into_iter().enumerate() {
-                list = list.push(self.history_row(covers, index, track));
+                list = list.push(self.queue_row(
+                    covers,
+                    track,
+                    Place::Past,
+                    Some(Lib(Message::PlayHistory(index))),
+                ));
             }
-            list = list.push(Space::new().height(SECTION_GAP));
         }
-        list = list.push(section("Сейчас играет"));
-        list = list.push(self.queue_row(covers, queue.current, current, true));
         list = list
-            .push(Space::new().height(SECTION_GAP))
+            .push(section("Сейчас играет"))
+            .push(self.queue_row(covers, current, Place::Now, None))
             .push(section("Далее"));
         match self
             .queue_upcoming()
@@ -146,7 +160,12 @@ impl Library {
             .and_then(|index| queue.get(*index).map(|track| (*index, track)))
         {
             Some((index, track)) => {
-                list = list.push(self.queue_row(covers, index, track, false));
+                list = list.push(self.queue_row(
+                    covers,
+                    track,
+                    Place::Next,
+                    Some(Lib(Message::PlayQueueAt(index))),
+                ));
             }
             None => {
                 list = list.push(
@@ -155,74 +174,47 @@ impl Library {
                         Style::Secondary,
                         theme::text_tertiary(),
                     ))
-                    .padding([12, 8]),
+                    .padding([8.0, ROW_PAD]),
                 );
             }
         }
         scroll::smooth(
-            scrollable(list.padding(Padding::default().left(PAD).right(PAD)))
+            scrollable(list.padding(Padding::default().left(PAD).right(PAD).bottom(16)))
                 .id(QUEUE_ID)
+                .direction(scroll::bar(scroll::EDGE))
+                .style(scroll::thin)
                 .width(Length::Fill)
                 .height(Length::Fill),
         )
     }
 
-    /// Строка истории: приглушённая, щелчок играет этот трек.
-    fn history_row<'a>(
-        &'a self,
-        covers: &'a Covers,
-        index: usize,
-        original: &'a Track,
-    ) -> Element<'a, App> {
-        self.row_content(
-            covers,
-            original,
-            (theme::text_secondary(), theme::text_tertiary()),
-            Some(Lib(Message::PlayHistory(index))),
-        )
-    }
-
-    /// Строка очереди: играющая — акцентом и без щелчка.
+    /// Строка: обложка, название, исполнитель, длительность. Показывается то,
+    /// что слышно (с заменой FckCensor). Без `on_press` строка не нажимается.
     fn queue_row<'a>(
         &'a self,
         covers: &'a Covers,
-        index: usize,
         original: &'a Track,
-        playing: bool,
-    ) -> Element<'a, App> {
-        if playing {
-            return self.row_content(
-                covers,
-                original,
-                (theme::accent(), theme::text_secondary()),
-                None,
-            );
-        }
-        self.row_content(
-            covers,
-            original,
-            (theme::text_primary(), theme::text_secondary()),
-            Some(Lib(Message::PlayQueueAt(index))),
-        )
-    }
-
-    /// Строка: обложка 40, название, исполнитель, длительность. Показывается
-    /// то, что слышно (с заменой FckCensor). Без `on_press` строка не нажимается.
-    fn row_content<'a>(
-        &'a self,
-        covers: &'a Covers,
-        original: &'a Track,
-        (title_color, other_color): (Color, Color),
+        place: Place,
         on_press: Option<App>,
     ) -> Element<'a, App> {
         let track = self.shown(original);
+        let title_color = match place {
+            Place::Past => theme::text_secondary(),
+            Place::Now => theme::accent_text(),
+            Place::Next => theme::text_primary(),
+        };
         // «Копия» перед названием, если вместо недоступного трека играет копия.
         let mut name = row![].spacing(6).align_y(Alignment::Center);
         if let Some(tag) = super::copies::tag(self.link(original)) {
             name = name.push(tag);
         }
         let name = name.push(
-            container(theme::line(track.display_title(), Style::Body, title_color)).clip(true),
+            container(theme::line(
+                track.display_title(),
+                Style::BodyMedium,
+                title_color,
+            ))
+            .clip(true),
         );
         // «E» и исполнители-ссылки; исполнители без id — просто текст.
         let mut artists = row![].spacing(6).align_y(Alignment::Center);
@@ -232,43 +224,72 @@ impl Library {
         let artists = artists.push(super::browse::artist_links(
             &track.artists,
             Style::Secondary,
-            other_color,
+            theme::text_secondary(),
         ));
-        let content = row![
+        let cover = {
+            let _ink = theme::Ink::enter(if place == Place::Past {
+                PAST_COVER
+            } else {
+                1.0
+            });
             widgets::cover(
                 cover_art(covers, self.art_track(original)),
                 COVER,
-                widgets::RADIUS_M
-            ),
-            column![name, container(artists).clip(true)]
-                .spacing(2)
-                .width(Length::Fill),
+                widgets::RADIUS_S,
+            )
+        };
+        let content = row![
+            cover,
+            column![name, container(artists).clip(true)].width(Length::Fill),
             theme::line(
                 track.duration_text(),
-                Style::Caption,
+                Style::Secondary,
                 theme::text_tertiary()
             ),
         ]
-        .spacing(12)
+        .spacing(GAP)
+        .height(ROW)
+        .padding([0.0, ROW_PAD])
         .align_y(Alignment::Center);
         let Some(message) = on_press else {
-            return container(content).padding(6).width(Length::Fill).into();
+            // Дорожка: сколько этой песни уже сыграно.
+            let line = container(rail::thin(self.played()))
+                .height(ROW)
+                .align_y(Alignment::End)
+                .padding(Padding {
+                    top: 0.0,
+                    right: ROW_PAD,
+                    bottom: 2.0,
+                    left: ROW_PAD + COVER + GAP,
+                });
+            return container(stack![content, line])
+                .width(Length::Fill)
+                .style(|_| container::Style {
+                    background: Some(theme::surface_2().into()),
+                    border: Border::default().rounded(widgets::RADIUS_M),
+                    ..container::Style::default()
+                })
+                .into();
         };
-        button(content)
+        let button = button(content)
             .width(Length::Fill)
-            .padding(6)
+            .padding(0)
             .style(|_, status| button::Style {
                 background: match status {
-                    button::Status::Hovered | button::Status::Pressed => {
-                        Some(theme::surface_3().into())
-                    }
+                    button::Status::Pressed => Some(theme::surface_3().into()),
                     _ => None,
                 },
-                border: Border::default().rounded(10.0),
+                border: Border::default().rounded(widgets::RADIUS_M),
                 ..button::Style::default()
             })
-            .on_press(message)
-            .into()
+            .on_press(message);
+        anim::hover_fill(
+            button,
+            theme::clear(theme::surface_2()),
+            theme::surface_2(),
+            widgets::RADIUS_M,
+        )
+        .into()
     }
 
     /// Играть трек из истории: он есть в текущей очереди — как `PlayQueueAt`;
@@ -303,23 +324,24 @@ impl Library {
 }
 
 fn section<'a>(title: &'a str) -> Element<'a, App> {
-    container(theme::line(
-        title,
-        Style::CaptionStrong,
-        theme::text_tertiary(),
-    ))
-    .padding([8, 8])
-    .into()
+    container(theme::line(title, Style::Caption, theme::text_tertiary()))
+        .height(SECTION)
+        .padding(Padding {
+            top: 14.0,
+            right: ROW_PAD,
+            bottom: 6.0,
+            left: ROW_PAD,
+        })
+        .into()
 }
 
 /// На сколько прокрутить список, чтобы «Сейчас играет» оказалось сверху:
-/// над ним заголовок «Недавно играли», строки истории и промежуток.
-/// Без истории — 0.
+/// над ним заголовок «Недавно играли» и строки истории. Без истории — 0.
 pub fn current_offset(history: usize) -> f32 {
     if history == 0 {
         return 0.0;
     }
-    HEADER_STRIDE + history as f32 * ROW_STRIDE + GAP_STRIDE
+    SECTION + history as f32 * ROW
 }
 
 /// Номер трека `id` в списке очереди.
@@ -339,7 +361,7 @@ mod tests {
     #[test]
     fn offset_skips_the_history_block() {
         assert_eq!(current_offset(0), 0.0);
-        assert_eq!(current_offset(1), HEADER_STRIDE + ROW_STRIDE + GAP_STRIDE);
+        assert_eq!(current_offset(1), SECTION + ROW);
         assert!(current_offset(5) > current_offset(4));
     }
 }

@@ -20,6 +20,8 @@ struct Surface<const LAYER: u8> {
     radius: f32,
     time: f32,
     pulse: f32,
+    /// Откуда расходится спектр, доля ширины.
+    center: f32,
     levels: [f32; BARS],
 }
 
@@ -35,30 +37,42 @@ pub fn backdrop<'a, Message: 'a>(
         radius,
         time,
         pulse,
+        center: 0.5,
         levels: [0.0; BARS],
     }
     .view()
 }
 
+/// Спектр под плеером: расходится от точки `center` (доля ширины).
+/// `fullscreen` — плеер поверх окна: у него свой слой.
 pub fn bars<'a, Message: 'a>(
     levels: [f32; BARS],
     color: Color,
     radius: f32,
+    center: f32,
+    fullscreen: bool,
 ) -> Element<'a, Message> {
-    fn layer<const LAYER: u8>(levels: [f32; BARS], color: Color, radius: f32) -> Surface<LAYER> {
-        Surface {
-            color,
-            base: Color::BLACK,
-            radius,
-            time: 0.0,
-            pulse: 0.0,
-            levels,
-        }
-    }
-    if radius > 0.0 {
-        layer::<PLAYER>(levels, color, radius).view()
+    if fullscreen {
+        spectrum::<FULLSCREEN>(levels, color, radius, center).view()
     } else {
-        layer::<FULLSCREEN>(levels, color, radius).view()
+        spectrum::<PLAYER>(levels, color, radius, center).view()
+    }
+}
+
+fn spectrum<const LAYER: u8>(
+    levels: [f32; BARS],
+    color: Color,
+    radius: f32,
+    center: f32,
+) -> Surface<LAYER> {
+    Surface {
+        color,
+        base: Color::BLACK,
+        radius,
+        time: 0.0,
+        pulse: 0.0,
+        center,
+        levels,
     }
 }
 
@@ -111,7 +125,7 @@ impl<const LAYER: u8> shader::Primitive for Surface<LAYER> {
             self.time,
             self.pulse,
             f32::from(pipeline.srgb),
-            0.0,
+            self.center,
         ];
         let mut bytes = [0; BUFFER_SIZE];
         for (chunk, value) in bytes

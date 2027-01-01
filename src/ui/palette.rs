@@ -132,7 +132,15 @@ fn color_of(rgb: u32) -> Color {
 
 /// Радужная заливка: образец «Свой цвет» в ряду акцентов.
 pub fn rainbow() -> Background {
-    Background::Gradient(hue_gradient().into())
+    // Те же тона, что у готовых образцов рядом, а не чистые: чистые спорят с
+    // ними яркостью.
+    let gradient = Linear::new(Degrees(100.0))
+        .add_stop(0.0, theme::Accent::Red.color())
+        .add_stop(0.28, theme::Accent::Yellow.color())
+        .add_stop(0.48, theme::Accent::Green.color())
+        .add_stop(0.72, theme::Accent::Blue.color())
+        .add_stop(1.0, theme::Accent::Violet.color());
+    Background::Gradient(gradient.into())
 }
 
 fn hue_gradient() -> Linear {
@@ -273,7 +281,7 @@ pub fn view(state: &State) -> Element<'_, App> {
         .style(move |_| container::Style {
             background: Some(chosen.into()),
             border: Border {
-                color: theme::outline(),
+                color: theme::surface_4(),
                 width: 1.0,
                 radius: widgets::ROUND.into(),
             },
@@ -283,33 +291,19 @@ pub fn view(state: &State) -> Element<'_, App> {
         .on_input(|text| App::Palette(Msg::Hex(text)))
         .size(14)
         .width(120)
-        .padding([9, 16])
-        .style(move |_, status| {
-            let border = if invalid {
-                theme::error()
-            } else if matches!(status, text_input::Status::Focused { .. }) {
-                theme::text_secondary()
-            } else {
-                theme::outline()
-            };
-            text_input::Style {
-                background: Color::TRANSPARENT.into(),
-                border: Border {
-                    color: border,
-                    width: 1.0,
-                    radius: widgets::ROUND.into(),
-                },
-                icon: theme::text_tertiary(),
-                placeholder: theme::text_tertiary(),
-                value: theme::text_primary(),
-                selection: theme::alpha(theme::accent(), 0.35),
+        .padding([10, 14])
+        .style(move |theme, status| {
+            let mut style = widgets::field_style(theme, status);
+            if invalid {
+                style.border = style.border.color(theme::error()).width(1);
             }
+            style
         });
     let mut bottom = row![preview, input].spacing(12).align_y(Alignment::Center);
     if invalid {
         bottom = bottom.push(theme::line(
             "Нужен цвет вида #RRGGBB",
-            Style::Caption,
+            Style::Secondary,
             theme::error(),
         ));
     }

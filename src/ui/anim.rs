@@ -20,14 +20,16 @@ use iced::advanced::{Clipboard, Shell, overlay};
 use iced::animation::{Animation, Easing};
 use iced::time::Instant;
 use iced::{
-    Border, Color, Element, Event, Length, Rectangle, Size, Theme, Transformation, Vector, mouse,
-    window,
+    Border, Color, Element, Event, Length, Rectangle, Shadow, Size, Theme, Transformation, Vector,
+    mouse, window,
 };
 
 use super::theme;
 
 /// Смена цвета при наведении.
 pub const HOVER: Duration = Duration::from_millis(120);
+/// Дорожку перемотки взяли или отпустили.
+pub const GRAB: Duration = Duration::from_millis(160);
 /// Появление раздела или экрана.
 pub const PAGE: Duration = Duration::from_millis(200);
 /// Меню, диалоги, сообщения.
@@ -154,6 +156,8 @@ pub fn hover_fill<'a, Message>(
         content: content.into(),
         idle,
         hovered,
+        pressed: None,
+        outline: None,
         radius,
     }
 }
@@ -162,11 +166,29 @@ pub struct HoverFill<'a, Message> {
     content: Element<'a, Message>,
     idle: Color,
     hovered: Color,
+    pressed: Option<Color>,
+    outline: Option<Color>,
     radius: f32,
+}
+
+impl<Message> HoverFill<'_, Message> {
+    /// Фон, пока зажата левая кнопка мыши. Нажатие на кнопку внутри (сердце
+    /// в строке) сюда не доходит.
+    pub fn pressed(mut self, color: Color) -> Self {
+        self.pressed = Some(color);
+        self
+    }
+
+    /// Обводка 1 px внутри края: выбранная строка.
+    pub fn outline(mut self, color: Option<Color>) -> Self {
+        self.outline = color;
+        self
+    }
 }
 
 struct HoverState {
     hovered: bool,
+    pressed: bool,
     animation: Animation<bool>,
 }
 
@@ -178,6 +200,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for HoverFill<'_, Message> 
     fn state(&self) -> tree::State {
         tree::State::new(HoverState {
             hovered: false,
+            pressed: false,
             animation: Animation::new(false)
                 .duration(HOVER)
                 .easing(Easing::EaseOut),
@@ -229,6 +252,21 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for HoverFill<'_, Message> 
             );
         }
         let state = tree.state.downcast_mut::<HoverState>();
+        if self.pressed.is_some() {
+            let pressed = match event {
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                    !shell.is_event_captured() && cursor.is_over(layout.bounds())
+                }
+                Event::Mouse(
+                    mouse::Event::ButtonReleased(mouse::Button::Left) | mouse::Event::CursorLeft,
+                ) => false,
+                _ => state.pressed,
+            };
+            if pressed != state.pressed {
+                state.pressed = pressed;
+                shell.request_redraw();
+            }
+        }
         match event {
             Event::Window(window::Event::RedrawRequested(now)) => {
                 if state.animation.is_animating(*now) {
@@ -259,12 +297,19 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for HoverFill<'_, Message> 
     ) {
         let state = tree.state.downcast_ref::<HoverState>();
         let t = progress(&state.animation, Instant::now());
-        let color = theme::mix(self.idle, self.hovered, t);
-        if color.a > 0.0 {
+        let color = match self.pressed {
+            Some(pressed) if state.pressed && state.hovered => pressed,
+            _ => theme::mix(self.idle, self.hovered, t),
+        };
+        if color.a > 0.0 || self.outline.is_some() {
+            let mut border = Border::default().rounded(self.radius);
+            if let Some(outline) = self.outline {
+                border = border.width(1).color(outline);
+            }
             renderer.fill_quad(
                 Quad {
                     bounds: layout.bounds(),
-                    border: Border::default().rounded(self.radius),
+                    border,
                     ..Quad::default()
                 },
                 color,
@@ -516,20 +561,6 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for NavHighlight<'_, Messag
                 },
                 self.color,
             );
-            // Маркер следует за подсветкой при переходе и сворачивании меню.
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle {
-                        x: drawn.x - 10.0,
-                        y: drawn.center_y() - 9.0,
-                        width: 3.0,
-                        height: 18.0,
-                    },
-                    border: Border::default().rounded(2),
-                    ..Quad::default()
-                },
-                theme::accent(),
-            );
         }
         if let Some(child) = tree.children.first() {
             self.content
@@ -587,6 +618,209 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for NavHighlight<'_, Messag
 impl<'a, Message: 'a> From<NavHighlight<'a, Message>> for Element<'a, Message> {
     fn from(highlight: NavHighlight<'a, Message>) -> Self {
         Element::new(highlight)
+    }
+}
+
+// ---------------------------------------------------------------- переключатели
+
+/// Подсветка под ребёнком `target` ряда или колонки `content`: при смене
+/// номера переезжает той же пружиной, что и в меню. Ход держит сам виджет, и
+/// кадры он просит только на время переезда.
+pub fn glide<'a, Message>(
+    content: impl Into<Element<'a, Message>>,
+    target: usize,
+    color: Color,
+    shadow: Shadow,
+    radius: f32,
+) -> Glide<'a, Message> {
+    Glide {
+        content: content.into(),
+        target,
+        color,
+        shadow,
+        radius,
+    }
+}
+
+pub struct Glide<'a, Message> {
+    content: Element<'a, Message>,
+    target: usize,
+    color: Color,
+    shadow: Shadow,
+    radius: f32,
+}
+
+struct GlideState {
+    target: usize,
+    /// Откуда и с какого времени едет подсветка.
+    from: Option<(Rectangle, Instant)>,
+    /// Последнее нарисованное место относительно виджета: при прокрутке
+    /// страницы подсветка стоит на месте.
+    last: std::cell::Cell<Option<Rectangle>>,
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for Glide<'_, Message> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<GlideState>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(GlideState {
+            target: self.target,
+            from: None,
+            last: std::cell::Cell::new(None),
+        })
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.content)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        let state = tree.state.downcast_mut::<GlideState>();
+        if state.target != self.target {
+            state.target = self.target;
+            state.from = state.last.get().map(|place| (place, Instant::now()));
+        }
+        tree.diff_children(std::slice::from_ref(&self.content));
+    }
+
+    fn size(&self) -> Size<Length> {
+        self.content.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.content.as_widget().size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        match tree.children.first_mut() {
+            Some(child) => self.content.as_widget_mut().layout(child, renderer, limits),
+            None => layout::Node::new(Size::ZERO),
+        }
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        if let Some(child) = tree.children.first_mut() {
+            self.content.as_widget_mut().update(
+                child, event, layout, cursor, renderer, clipboard, shell, viewport,
+            );
+        }
+        if let Event::Window(window::Event::RedrawRequested(now)) = event {
+            let state = tree.state.downcast_mut::<GlideState>();
+            match state.from {
+                Some((_, started)) if now.saturating_duration_since(started) < NAV_GLIDE => {
+                    shell.request_redraw();
+                }
+                _ => state.from = None,
+            }
+        }
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let state = tree.state.downcast_ref::<GlideState>();
+        let origin = layout.bounds().position() - iced::Point::ORIGIN;
+        if let Some(item) = layout.children().nth(self.target) {
+            let to = item.bounds() - origin;
+            let place = match state.from {
+                Some((from, started)) => lerp_rect(
+                    from,
+                    to,
+                    nav_spring(Instant::now().saturating_duration_since(started)),
+                ),
+                None => to,
+            };
+            state.last.set(Some(place));
+            renderer.fill_quad(
+                Quad {
+                    bounds: place + origin,
+                    border: Border::default().rounded(self.radius),
+                    shadow: self.shadow,
+                    ..Quad::default()
+                },
+                self.color,
+            );
+        }
+        if let Some(child) = tree.children.first() {
+            self.content
+                .as_widget()
+                .draw(child, renderer, theme, style, layout, cursor, viewport);
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        tree.children
+            .first()
+            .map_or(mouse::Interaction::None, |child| {
+                self.content
+                    .as_widget()
+                    .mouse_interaction(child, layout, cursor, viewport, renderer)
+            })
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        if let Some(child) = tree.children.first_mut() {
+            self.content
+                .as_widget_mut()
+                .operate(child, layout, renderer, operation);
+        }
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        let child = tree.children.first_mut()?;
+        self.content
+            .as_widget_mut()
+            .overlay(child, layout, renderer, viewport, translation)
+    }
+}
+
+impl<'a, Message: 'a> From<Glide<'a, Message>> for Element<'a, Message> {
+    fn from(glide: Glide<'a, Message>) -> Self {
+        Element::new(glide)
     }
 }
 

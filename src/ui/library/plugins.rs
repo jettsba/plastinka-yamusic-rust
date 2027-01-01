@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, text_input, tooltip,
 };
-use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Size, Task};
+use iced::{Alignment, Border, Color, Element, Length, Point, Size, Task};
 
 use super::{App, Effect, Lib, Library, Message, START_SECTION, Section};
 use crate::api::{self, AlbumCard, ArtistRef, Found, SearchKind, Track};
@@ -29,7 +29,7 @@ use crate::texts::{plural, sentence};
 use crate::ui::covers::Covers;
 use crate::ui::icons::Icon;
 use crate::ui::settings::Entry;
-use crate::ui::settings::controls::{segments, setting_row, switch};
+use crate::ui::settings::controls::{nested, segments, setting_row, sub_row, switch};
 use crate::ui::theme::{self, Style};
 use crate::ui::widgets::{self, Kind, Size as ButtonSize};
 use crate::ui::{Dialog, Failure, FailureKind, anim};
@@ -936,19 +936,8 @@ impl Library {
         .id(REPLACE_ID)
         .on_input(|text| Lib(plugin(Msg::ReplaceInput(text))))
         .size(14)
-        .padding([10, 16])
-        .style(|_, _| text_input::Style {
-            background: Color::TRANSPARENT.into(),
-            border: Border {
-                color: theme::outline(),
-                width: 1.0,
-                radius: widgets::ROUND.into(),
-            },
-            icon: theme::text_tertiary(),
-            placeholder: theme::text_tertiary(),
-            value: theme::text_primary(),
-            selection: theme::alpha(theme::accent(), 0.35),
-        });
+        .padding([10, 14])
+        .style(widgets::field_style);
         let results: Element<'a, App> = match &replace.results {
             Results::Idle => note("Найдите трек на Яндексе или вставьте ссылку на него."),
             Results::Loading => note("Ищем…"),
@@ -996,16 +985,7 @@ impl Library {
         let card = container(body)
             .width(560)
             .padding(24)
-            .style(|_| container::Style {
-                background: Some(theme::surface_2().into()),
-                border: Border {
-                    color: theme::outline(),
-                    width: 1.0,
-                    radius: widgets::RADIUS_XL.into(),
-                },
-                shadow: widgets::popover_shadow(),
-                ..container::Style::default()
-            });
+            .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
         let scrim = container(opaque(card))
             .center(Length::Fill)
             .style(|_| container::Style {
@@ -1096,7 +1076,7 @@ impl Library {
                     plural(known, ["исполнитель", "исполнителя", "исполнителей"])
                 ),
                 widgets::action(
-                    Kind::Secondary,
+                    Kind::OnCard,
                     Some(Icon::ExternalLink),
                     "slopless.art",
                     Some(App::OpenUrl(slopless::SITE_URL.to_owned())),
@@ -1220,7 +1200,7 @@ impl Library {
                 "Экран статистики",
                 "Открывается и при скрытом пункте меню".to_owned(),
                 widgets::action(
-                    Kind::Secondary,
+                    Kind::OnCard,
                     None,
                     "Открыть",
                     Some(Lib(Message::Nav(Section::Stats))),
@@ -1231,7 +1211,7 @@ impl Library {
                 "Каждый день, последние 30 копий. Если файл статистики пропадёт или испортится, Plastinka восстановит его сама"
                     .to_owned(),
                 widgets::action(
-                    Kind::Secondary,
+                    Kind::OnCard,
                     None,
                     "Открыть папку",
                     Some(Lib(Message::Listen(super::listen::Msg::OpenBackup))),
@@ -1268,24 +1248,19 @@ impl Library {
                 .map(|period| (period, period.short())),
             self.plugins.listen_period,
             move |period| {
-                App::SetPlugins(PluginSettings {
+                Some(App::SetPlugins(PluginSettings {
                     listen_period: period,
                     ..base.clone()
-                })
+                }))
             },
         );
-        container(
+        nested(
             column![
-                theme::line("Что показывать", Style::BodyStrong, theme::text_primary()),
+                theme::line("Что показывать", Style::BodyMedium, theme::text_primary()),
                 choice,
             ]
             .spacing(8),
         )
-        .padding(Padding {
-            left: 20.0,
-            ..Padding::from([16, 0])
-        })
-        .into()
     }
 
     fn censor_status(&self) -> Element<'_, App> {
@@ -1316,7 +1291,7 @@ impl Library {
         };
         let action = row![
             widgets::action(
-                Kind::Secondary,
+                Kind::OnCard,
                 Some(Icon::Retry),
                 caption,
                 (!refreshing).then(|| Lib(plugin(Msg::CensorRefresh))),
@@ -1348,20 +1323,9 @@ impl Library {
                 })
             })
             .size(14)
-            .padding([8, 14])
+            .padding([10, 14])
             .width(260)
-            .style(|_, _| text_input::Style {
-                background: Color::TRANSPARENT.into(),
-                border: Border {
-                    color: theme::outline(),
-                    width: 1.0,
-                    radius: widgets::ROUND.into(),
-                },
-                icon: theme::text_tertiary(),
-                placeholder: theme::text_tertiary(),
-                value: theme::text_primary(),
-                selection: theme::alpha(theme::accent(), 0.35),
-            });
+            .style(widgets::field_style);
         let example = self
             .current_shown()
             .map(|track| copy_name::format(&self.plugins.copy_format, track))
@@ -1393,20 +1357,6 @@ fn change(
         apply(&mut next, on);
         App::SetPlugins(next)
     }
-}
-
-/// Вложенная строка настройки: с отступом слева.
-pub(super) fn sub_row<'a>(
-    title: &'a str,
-    hint: String,
-    control: Element<'a, App>,
-) -> Element<'a, App> {
-    container(setting_row(title, hint, control))
-        .padding(Padding {
-            left: 20.0,
-            ..Padding::ZERO
-        })
-        .into()
 }
 
 /// «5 мин назад».
@@ -1469,10 +1419,9 @@ fn replace_row<'a>(track: &'a Track, original: &str) -> Element<'a, App> {
     ));
     let content = row![
         column![
-            theme::line(track.display_title(), Style::Body, color),
+            theme::line(track.display_title(), Style::BodyMedium, color),
             artists,
         ]
-        .spacing(2)
         .width(Length::Fill),
         theme::line(
             track.duration_text(),
@@ -1514,7 +1463,7 @@ pub(super) fn tag<'a>(text: &'a str, color: Color) -> Element<'a, App> {
         .padding([0, 5])
         .style(move |_| container::Style {
             border: Border::default()
-                .rounded(widgets::RADIUS_S)
+                .rounded(5)
                 .width(1)
                 .color(theme::alpha(color, 0.6)),
             ..container::Style::default()

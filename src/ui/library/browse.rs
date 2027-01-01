@@ -20,8 +20,8 @@ use super::pages::{
     AlbumView, ArtistView, Entry, Load, Page, Paged, PlaylistTab, PlaylistView, ShelfId, Target,
 };
 use super::{
-    App, LIST_BOTTOM, LIST_TOP, Lib, Library, Message, OVERSCAN, PAGE_SIDE, PAGE_TOP, ROW, Section,
-    TrackMenuMsg, list_header, skeleton, state_block,
+    App, LIST_BOTTOM, LIST_TOP, Lib, Library, Message, OVERSCAN, PAGE_TOP, ROW, Section,
+    TrackMenuMsg, list_header, page_side, state_block,
 };
 use crate::api::{
     self, AlbumCard, AlbumKind, AllFound, ArtistCard, ArtistRef, Best, MonthTop, PlaylistCard,
@@ -31,43 +31,54 @@ use crate::texts::{self, plural, sentence};
 use crate::ui::FailureKind;
 use crate::ui::covers::{Art, Covers, Grade};
 use crate::ui::ellipsis::Links;
+use crate::ui::gate;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::queue::ListKey;
+use crate::ui::rail;
 use crate::ui::theme::{self, Style};
 use crate::ui::widgets::{self, CoverArt, Kind, Size};
 use crate::ui::{Failure, anim};
 use iced::time::Instant;
 
-/// Сетка карточек: промежуток, самая узкая карточка, подписи под обложкой
-/// (отступ 10, название 20, промежуток 2, подпись 18) и отступ между рядами.
-const GRID_GAP: f32 = 24.0;
-const CARD_MIN: f32 = 168.0;
-const CARD_TEXT: f32 = 50.0;
-const GRID_ROW_GAP: f32 = 24.0;
+/// Сетка карточек. У карточки поле вокруг обложки и подписей: под мышью на
+/// нём проступает подложка. Список шире страницы на это поле, поэтому обложки
+/// стоят вровень с текстом, а всё остальное сдвигает [`inset`].
+pub(super) const CARD_PAD: f32 = 10.0;
+const GRID_GAP: f32 = 8.0;
+const GRID_ROW_GAP: f32 = 8.0;
+/// Самая узкая карточка вместе с полями.
+const CARD_MIN: f32 = 156.0;
+/// На сколько карточка выше своей ширины: отступ 10, название 20 и подпись 18
+/// (поля по вертикали такие же, как по горизонтали).
+const CARD_TEXT: f32 = 48.0;
 const MAX_COLUMNS: usize = 8;
-/// Блок сверху над первой строкой: отступ (с `LIST_TOP` выходит `PAGE_TOP`),
-/// кнопка «Назад» и шапка.
-const TOP_PAD: f32 = PAGE_TOP - LIST_TOP;
+/// Обложка альбома и плейлиста в карточке и в шапке.
+const CARD_RADIUS: f32 = 8.0;
+const HEADER_RADIUS: f32 = 12.0;
+/// Блок сверху над первой строкой: отступ (с `LIST_TOP` выходит `PAGE_TOP`).
+pub(super) const TOP_PAD: f32 = PAGE_TOP - LIST_TOP;
+/// Кнопка «Назад» вместе с отступами над ней и под ней. Она выше остального
+/// на свои поля: значок стоит там же, где на других страницах заголовок.
+const BACK_LIFT: f32 = 8.0;
 const BACK_ROW: f32 = 40.0;
 const BACK_GAP: f32 = 12.0;
-/// Шапка альбома, плейлиста и исполнителя: обложка 176 и текст рядом.
-const HEADER: f32 = 184.0;
-const HEADER_COVER: f32 = 176.0;
-const HEADER_GAP: f32 = 28.0;
-/// Заголовок таблицы треков с разделителем.
-const LIST_HEADER: f32 = 37.0;
-/// Заголовок блока («Популярные треки», «Альбомы»).
-const SECTION_TITLE: f32 = 40.0;
-const SECTION_GAP: f32 = 36.0;
+const BACK: f32 = TOP_PAD - BACK_LIFT + BACK_ROW + BACK_GAP;
+/// Отступ под шапкой.
+pub(super) const HEADER_GAP: f32 = 24.0;
+/// Заголовок таблицы треков.
+pub(super) const LIST_HEADER: f32 = 32.0;
+/// Заголовок блока («Популярные треки», «Альбомы»), отступы под ним и над ним.
+const SECTION_TITLE: f32 = 32.0;
+const TITLE_GAP: f32 = 8.0;
+const SECTION_GAP: f32 = 24.0;
 /// Популярных треков на странице исполнителя.
 const POPULAR: usize = 5;
 /// Шапка «Все треки» исполнителя.
 const TRACKS_HEADER: f32 = 140.0;
 /// Шапка раздела коллекции: заголовок и подпись.
-const COLLECTION_HEADER: f32 = 48.0 + 4.0 + 20.0;
-/// Полка коллекции: отступ под заголовком, отступ после рядов (с
-/// промежутком ряда выходит `SECTION_GAP`), рядов новых релизов.
-const SHELF_TITLE_GAP: f32 = 16.0;
+const COLLECTION_HEADER: f32 = 40.0 + 6.0 + 20.0;
+/// Полка коллекции: отступ после рядов (с промежутком ряда выходит
+/// `SECTION_GAP`), рядов новых релизов.
 const SHELF_AFTER: f32 = SECTION_GAP - GRID_ROW_GAP;
 const RELEASE_ROWS: usize = 2;
 /// Строка «Здесь пока пусто» под заголовком сетки.
@@ -81,8 +92,9 @@ const ALL_TRACKS: usize = 5;
 /// Карточка «Лучший результат»: обложка 72 и отступы по 12.
 const BEST_COVER: f32 = 72.0;
 const BEST_CARD: f32 = BEST_COVER + 24.0;
-/// Поле поиска по каталогу.
-const SEARCH_FIELD: f32 = 48.0;
+/// Поле поиска по каталогу: высота и наибольшая ширина.
+const SEARCH_FIELD: f32 = 44.0;
+const SEARCH_FIELD_WIDTH: f32 = 560.0;
 /// Через сколько показывать скелетон страницы.
 const SKELETON_AFTER: f32 = 0.3;
 
@@ -126,7 +138,7 @@ impl ShelfItems<'_> {
 
 /// Высота полки из `rows` рядов высотой `row`.
 fn shelf_height(rows: usize, row: f32) -> f32 {
-    SECTION_TITLE + SHELF_TITLE_GAP + span_of(rows, row) + SHELF_AFTER
+    SECTION_TITLE + TITLE_GAP + span_of(rows, row) + SHELF_AFTER
 }
 
 /// Прокручиваемая часть экрана: блок сверху высотой `top` и `rows` строк
@@ -167,9 +179,89 @@ fn rows_at(px: f32, row: f32) -> usize {
     }
 }
 
-/// Колонки сетки и сторона карточки при ширине раздела `width`.
+/// Размеры шапки раздела, альбома, плейлиста и исполнителя: слева плитка или
+/// обложка, справа подпись, крупный заголовок, сведения и кнопки. В низком
+/// окне и рядом с открытой очередью шапка меньше, чтобы не съедать список.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Head {
+    pub(super) cover: f32,
+    pub(super) height: f32,
+    gap: f32,
+    title: Style,
+    /// Отступы под заголовком и над кнопками.
+    under_title: f32,
+    over_actions: f32,
+    /// Место под текст справа от обложки.
+    room: f32,
+}
+
+impl Head {
+    /// Ниже этой высоты страницы обложка мельче.
+    const LOW: f32 = 520.0;
+    /// Уже этого места кнопкам с подписями тесно: подпись только у «Слушать».
+    const ACTIONS: f32 = 430.0;
+
+    /// Шапка на странице `width` × `height`. `byline` — между заголовком и
+    /// сведениями есть строка с автором.
+    fn at(width: f32, height: f32, byline: bool) -> Self {
+        let (cover, gap, title) = if width <= super::NARROW_PAGE {
+            (96.0, 16.0, Style::Title)
+        } else if width <= super::MIDDLE_PAGE {
+            (128.0, 20.0, Style::Display)
+        } else if height <= Self::LOW {
+            (132.0, 28.0, Style::Display)
+        } else if width <= 700.0 {
+            (148.0, 24.0, Style::Display)
+        } else {
+            (184.0, 28.0, Style::Hero)
+        };
+        let (under_title, over_actions) = match title {
+            Style::Hero => (6.0, 16.0),
+            Style::Display => (4.0, 12.0),
+            _ => (4.0, 10.0),
+        };
+        // Подпись 18 и 4 под ней, заголовок, автор 20 и 2, сведения 20 и
+        // кнопки 40.
+        let (_, line, _) = title.metrics();
+        let byline = if byline { 22.0 } else { 0.0 };
+        let text = 22.0 + line + under_title + byline + 20.0 + over_actions + 40.0;
+        Self {
+            cover,
+            height: text.max(cover),
+            gap,
+            title,
+            under_title,
+            over_actions,
+            room: (width - 2.0 * page_side(width) - cover - gap).max(0.0),
+        }
+    }
+
+    /// Кнопки рядом со «Слушать» — только значками.
+    pub(super) fn short(self) -> bool {
+        self.room < Self::ACTIONS
+    }
+
+    /// Стиль заголовка: самый крупный обрезал бы длинное название посередине,
+    /// поэтому такое набираем мельче. Ширину оцениваем по числу букв.
+    fn title_style(self, title: &str) -> Style {
+        let (size, ..) = self.title.metrics();
+        let long = title.chars().count() as f32 * size * 0.6 > self.room;
+        match self.title {
+            Style::Hero if long => Style::Display,
+            style => style,
+        }
+    }
+}
+
+/// Сдвигает содержимое списка на поле карточки (см. [`CARD_PAD`]).
+pub(super) fn inset<'a>(content: impl Into<Element<'a, App>>) -> iced::widget::Container<'a, App> {
+    container(content).padding([0.0, CARD_PAD])
+}
+
+/// Колонки сетки и сторона карточки (вместе с полями) при ширине раздела
+/// `width`.
 fn grid(width: f32) -> (usize, f32) {
-    let inner = (width - 2.0 * PAGE_SIDE).max(CARD_MIN);
+    let inner = (width - 2.0 * (page_side(width) - CARD_PAD)).max(CARD_MIN);
     let fit = rows_at(inner + GRID_GAP, CARD_MIN + GRID_GAP).clamp(2, MAX_COLUMNS);
     let side = (inner - GRID_GAP * (fit as f32 - 1.0)) / fit as f32;
     (fit, side.max(1.0))
@@ -183,17 +275,17 @@ fn grid_rows(items: usize, columns: usize) -> usize {
 /// треков с заголовком раздела и заголовок раздела исполнителей. Пустая
 /// страница — строка об этом.
 fn top_page_top(top: Option<&MonthTop>) -> f32 {
-    let mut height = TOP_PAD + BACK_ROW + BACK_GAP + COLLECTION_HEADER + HEADER_GAP;
+    let mut height = BACK + COLLECTION_HEADER + HEADER_GAP;
     if let Some(top) = top {
         let tracks = top.tracks.len();
         if tracks > 0 {
-            height += SECTION_TITLE + 8.0 + span_of(tracks, ROW);
+            height += SECTION_TITLE + TITLE_GAP + span_of(tracks, ROW);
         }
         if !top.artists.is_empty() {
             if tracks > 0 {
                 height += SECTION_GAP;
             }
-            height += SECTION_TITLE + 16.0;
+            height += SECTION_TITLE + TITLE_GAP;
         }
         if tracks == 0 && top.artists.is_empty() {
             height += EMPTY_NOTE;
@@ -203,15 +295,15 @@ fn top_page_top(top: Option<&MonthTop>) -> f32 {
 }
 
 /// Высота блока над альбомами исполнителя.
-fn artist_top(artist: Option<&ArtistView>) -> f32 {
-    let mut top = TOP_PAD + BACK_ROW + BACK_GAP + HEADER;
+fn artist_top(head: Head, artist: Option<&ArtistView>) -> f32 {
+    let mut top = BACK + head.height;
     if let Some(artist) = artist {
         let popular = artist.popular.len().min(POPULAR);
         if popular > 0 {
-            top += SECTION_GAP + SECTION_TITLE + 8.0 + span_of(popular, ROW);
+            top += SECTION_GAP + SECTION_TITLE + TITLE_GAP + span_of(popular, ROW);
         }
         if !artist.albums.is_empty() {
-            top += SECTION_GAP + SECTION_TITLE + 16.0;
+            top += SECTION_GAP + SECTION_TITLE + TITLE_GAP;
         }
     }
     top
@@ -244,14 +336,14 @@ fn all_counts(all: &AllFound, columns: usize) -> AllCounts {
 fn all_top(counts: AllCounts, note: bool, card_row: f32) -> f32 {
     let mut blocks = Vec::new();
     if counts.best {
-        blocks.push(SECTION_TITLE + 8.0 + BEST_CARD);
+        blocks.push(SECTION_TITLE + TITLE_GAP + BEST_CARD);
     }
     if counts.tracks > 0 {
-        blocks.push(SECTION_TITLE + 8.0 + span_of(counts.tracks, ROW));
+        blocks.push(SECTION_TITLE + TITLE_GAP + span_of(counts.tracks, ROW));
     }
     for shown in [counts.albums, counts.artists, counts.playlists] {
         if shown > 0 {
-            blocks.push(SECTION_TITLE + 16.0 + card_row);
+            blocks.push(SECTION_TITLE + TITLE_GAP + card_row);
         }
     }
     let gaps = blocks.len().saturating_sub(1);
@@ -259,8 +351,7 @@ fn all_top(counts: AllCounts, note: bool, card_row: f32) -> f32 {
     note + blocks.iter().sum::<f32>() + span_of(gaps, SECTION_GAP)
 }
 
-const DETAIL_TOP: f32 = TOP_PAD + BACK_ROW + BACK_GAP + HEADER + HEADER_GAP + LIST_HEADER;
-const TRACKS_TOP: f32 = TOP_PAD + BACK_ROW + BACK_GAP + TRACKS_HEADER + HEADER_GAP + LIST_HEADER;
+const TRACKS_TOP: f32 = BACK + TRACKS_HEADER + HEADER_GAP + LIST_HEADER;
 const COLLECTION_TOP: f32 = TOP_PAD + COLLECTION_HEADER + HEADER_GAP;
 
 /// Строк в списке с догрузкой: треки и, пока есть что грузить, строка
@@ -275,6 +366,17 @@ impl Library {
 
     pub(super) fn grid_columns(&self) -> usize {
         grid(self.panel_width).0
+    }
+
+    /// Размеры шапки для нынешнего места под страницу (см. [`Head::at`]).
+    pub(super) fn head(&self, byline: bool) -> Head {
+        let height = self.viewport - gate::TITLE_BAR_HEIGHT - super::PLAYER_HEIGHT;
+        Head::at(self.panel_width, height, byline)
+    }
+
+    /// Высота блока над строками альбома и плейлиста.
+    fn detail_top(&self) -> f32 {
+        BACK + self.head(true).height + HEADER_GAP + LIST_HEADER
     }
 
     fn grid_body(&self, top: f32, items: usize) -> Body {
@@ -304,19 +406,19 @@ impl Library {
         if let Some(entry) = self.stack.last() {
             return match &entry.page {
                 Page::Album { load, .. } => Body {
-                    top: DETAIL_TOP,
+                    top: self.detail_top(),
                     rows: load.ready().map_or(0, |album| album.tracks.len()),
                     row: ROW,
                 },
                 Page::Playlist { load, .. } => Body {
-                    top: DETAIL_TOP,
+                    top: self.detail_top(),
                     rows: load.ready().map_or(0, |playlist| playlist.tracks.len()),
                     row: ROW,
                 },
                 Page::Artist { load, .. } => {
                     let artist = load.ready();
                     self.grid_body(
-                        artist_top(artist),
+                        artist_top(self.head(false), artist),
                         artist.map_or(0, |artist| artist.albums.len()),
                     )
                 }
@@ -333,7 +435,7 @@ impl Library {
         }
         match self.section {
             Section::Liked => Body {
-                top: 0.0,
+                top: self.liked_top(),
                 rows: self.shown_count(),
                 row: ROW,
             },
@@ -775,6 +877,7 @@ impl Library {
         let replaced = self.replaced(track);
         let menu_open = self.menu_on_row(key, index);
         let shown = self.shown(track);
+        let layout = super::TrackLayout::for_width(self.panel_width);
         let make = |hovered: bool| -> Element<'a, App> {
             container(track_cells(
                 key,
@@ -799,29 +902,36 @@ impl Library {
                 },
             ))
             .height(ROW)
-            .padding(Padding {
-                top: 0.0,
-                right: 16.0,
-                bottom: 0.0,
-                left: 8.0,
-            })
+            .padding(layout.padding())
             .center_y(ROW)
             .into()
         };
-        // Фон строки проявляется плавно; выбранная строка подсвечена всегда.
-        let (idle, hovered) = if selected {
-            (theme::surface_3(), theme::surface_3())
-        } else if current {
-            (theme::surface_2(), theme::surface_3())
+        let mut content = anim::swap(make(false), make(true));
+        if current {
+            // Дорожка: сколько этой песни уже сыграно.
+            let line = container(rail::thin(self.played()))
+                .height(ROW)
+                .align_y(Alignment::End)
+                .padding(Padding {
+                    top: 0.0,
+                    right: layout.padding().right,
+                    bottom: 2.0,
+                    left: layout.text_left(),
+                });
+            content = iced::widget::stack![content, line].into();
+        }
+        // Фон строки проявляется плавно; играющая и выбранная подсвечены
+        // всегда, а выбранную отличает обводка.
+        let idle = if selected || current {
+            theme::surface_2()
         } else {
-            (theme::clear(theme::surface_2()), theme::surface_2())
+            theme::clear(theme::surface_2())
         };
-        mouse_area(anim::hover_fill(
-            anim::swap(make(false), make(true)),
-            idle,
-            hovered,
-            super::NAV_RADIUS,
-        ))
+        mouse_area(
+            anim::hover_fill(content, idle, theme::surface_2(), super::NAV_RADIUS)
+                .pressed(theme::surface_3())
+                .outline(selected.then(theme::surface_4)),
+        )
         .on_press(Lib(Message::Select(key.clone(), index)))
         .on_double_click(Lib(Message::PlayFrom(key.clone(), index)))
         .on_right_press(Lib(Message::TrackMenu(TrackMenuMsg::Open(
@@ -872,30 +982,32 @@ impl Library {
         match &entry.page {
             Page::Album { load, .. } => match load {
                 Load::Ready(album) => self.album_page(entry.serial, album, covers),
-                Load::Loading(since) => loading_page(*since, now, turn),
-                Load::Failed(failure) => failed_page("Не удалось открыть альбом", failure),
+                Load::Loading(since) => self.loading_page(*since, now, turn),
+                Load::Failed(failure) => self.failed_page("Не удалось открыть альбом", failure),
             },
             Page::Playlist { load, .. } => match load {
                 Load::Ready(playlist) => self.playlist_page(entry.serial, playlist, covers),
-                Load::Loading(since) => loading_page(*since, now, turn),
-                Load::Failed(failure) => failed_page("Не удалось открыть плейлист", failure),
+                Load::Loading(since) => self.loading_page(*since, now, turn),
+                Load::Failed(failure) => self.failed_page("Не удалось открыть плейлист", failure),
             },
             Page::Artist { load, .. } => match load {
                 Load::Ready(artist) => self.artist_page(entry.serial, artist, covers),
-                Load::Loading(since) => loading_page(*since, now, turn),
-                Load::Failed(failure) => failed_page("Не удалось открыть исполнителя", failure),
+                Load::Loading(since) => self.loading_page(*since, now, turn),
+                Load::Failed(failure) => {
+                    self.failed_page("Не удалось открыть исполнителя", failure)
+                }
             },
             Page::ArtistTracks { id, name, load } => match load {
                 Load::Ready(paged) => {
                     self.artist_tracks_page(entry.serial, id, name, paged, covers, turn)
                 }
-                Load::Loading(since) => loading_page(*since, now, turn),
-                Load::Failed(failure) => failed_page("Не удалось загрузить треки", failure),
+                Load::Loading(since) => self.loading_page(*since, now, turn),
+                Load::Failed(failure) => self.failed_page("Не удалось загрузить треки", failure),
             },
             Page::TopArtists { load } => match load {
                 Load::Ready(top) => self.top_page(entry.serial, top, covers),
-                Load::Loading(since) => loading_page(*since, now, turn),
-                Load::Failed(failure) => failed_page("Не удалось собрать топ", failure),
+                Load::Loading(since) => self.loading_page(*since, now, turn),
+                Load::Failed(failure) => self.failed_page("Не удалось собрать топ", failure),
             },
         }
     }
@@ -916,21 +1028,19 @@ impl Library {
                 theme::text_secondary(),
             ),
         ]
-        .spacing(4);
+        .spacing(6);
         let mut head = column![
-            Space::new().height(TOP_PAD),
             back_row(),
-            Space::new().height(BACK_GAP),
-            container(header).height(COLLECTION_HEADER),
+            inset(header).height(COLLECTION_HEADER),
             Space::new().height(HEADER_GAP),
         ];
         let tracks = top.tracks.len();
         if tracks > 0 {
             head = head
-                .push(section_title("Треки месяца", None))
-                .push(Space::new().height(8));
+                .push(inset(section_title("Треки месяца", None)))
+                .push(Space::new().height(TITLE_GAP));
             for (index, track) in top.tracks.iter().enumerate() {
-                head = head.push(self.track_row(&key, index, index + 1, track, covers));
+                head = head.push(inset(self.track_row(&key, index, index + 1, track, covers)));
             }
         }
         if !top.artists.is_empty() {
@@ -938,12 +1048,12 @@ impl Library {
                 head = head.push(Space::new().height(SECTION_GAP));
             }
             head = head
-                .push(section_title("Исполнители", None))
-                .push(Space::new().height(16));
+                .push(inset(section_title("Исполнители", None)))
+                .push(Space::new().height(TITLE_GAP));
         }
         if tracks == 0 && top.artists.is_empty() {
             head = head.push(
-                container(theme::line(
+                inset(theme::line(
                     "Послушайте музыку — здесь появится ваш топ за месяц.",
                     Style::Body,
                     theme::text_secondary(),
@@ -971,8 +1081,11 @@ impl Library {
         if let Some(year) = card.year {
             caption.push_str(&format!(" · {year}"));
         }
+        let head = self.head(true);
+        let playable = self.any_playable(&album.tracks);
         let header = detail_header(
-            header_cover(covers, self.album_cover(card), &card.id, false),
+            head,
+            header_cover(covers, self.album_cover(card), &card.id, false, head.cover),
             caption,
             self.album_title(card),
             Some(artist_links(
@@ -981,14 +1094,7 @@ impl Library {
                 theme::text_primary(),
             )),
             list_stats(&album.tracks),
-            super::downloads::with_download(
-                list_actions(&key, self.any_playable(&album.tracks)),
-                super::downloads::download_all_action(
-                    &key,
-                    self.can_download(),
-                    self.any_playable(&album.tracks),
-                ),
-            ),
+            self.list_actions(&key, playable, true),
         );
         self.track_page(key, header, &album.tracks, covers, "В альбоме нет треков")
     }
@@ -1011,25 +1117,22 @@ impl Library {
         if let Some(description) = &playlist.description {
             stats = format!("{stats} · {description}");
         }
+        let head = self.head(true);
+        let playable = self.any_playable(&playlist.tracks);
         let header = detail_header(
+            head,
             header_cover(
                 covers,
                 card.cover_uri.as_deref(),
                 &format!("{}:{}", card.owner, card.kind),
                 false,
+                head.cover,
             ),
             "Плейлист".to_owned(),
             card.title.clone(),
             Some(byline),
             stats,
-            super::downloads::with_download(
-                list_actions(&key, self.any_playable(&playlist.tracks)),
-                super::downloads::download_all_action(
-                    &key,
-                    self.can_download(),
-                    self.any_playable(&playlist.tracks),
-                ),
-            ),
+            self.list_actions(&key, playable, true),
         );
         self.track_page(
             key,
@@ -1050,16 +1153,15 @@ impl Library {
         empty: &'a str,
     ) -> Element<'a, App> {
         let top = column![
-            Space::new().height(TOP_PAD),
             back_row(),
-            Space::new().height(BACK_GAP),
-            container(header).height(HEADER),
+            inset(header),
             Space::new().height(HEADER_GAP),
-            list_header(self.panel_width),
+            inset(list_header(self.panel_width)),
         ];
         if tracks.is_empty() {
             return column![
-                container(top).padding([0.0, PAGE_SIDE]),
+                Space::new().height(LIST_TOP),
+                container(top).padding([0.0, page_side(self.panel_width) - CARD_PAD]),
                 state_block(
                     widgets::badge(Icon::Empty, theme::text_secondary(), theme::surface_2()),
                     empty,
@@ -1071,7 +1173,7 @@ impl Library {
         }
         self.scroller(self.body(), Some(top.into()), move |index| {
             let track = tracks.get(index)?;
-            Some(self.track_row(&key, index, index + 1, track, covers))
+            Some(inset(self.track_row(&key, index, index + 1, track, covers)).into())
         })
     }
 
@@ -1113,8 +1215,9 @@ impl Library {
         } else {
             "Исполнитель".to_owned()
         };
-        let mut actions = row![list_actions(&key, self.any_playable(&artist.popular))]
-            .spacing(10)
+        let playable = self.any_playable(&artist.popular);
+        let mut actions = row![self.list_actions(&key, playable, false)]
+            .spacing(ACTION_GAP)
             .align_y(Alignment::Center);
         // Сердце: пока неизвестно, нравится ли исполнитель (список грузится
         // или не загрузился), его не показываем, чтобы не соврать.
@@ -1135,20 +1238,23 @@ impl Library {
                 tooltip::Position::Top,
             ));
         }
+        let head = self.head(false);
         let header = detail_header(
-            header_cover(covers, card.cover_uri.as_deref(), &card.id, true),
+            head,
+            header_cover(
+                covers,
+                card.cover_uri.as_deref(),
+                &card.id,
+                true,
+                head.cover,
+            ),
             caption,
             card.name.clone(),
             None,
             stats.join(" · "),
             actions.into(),
         );
-        let mut top = column![
-            Space::new().height(TOP_PAD),
-            back_row(),
-            Space::new().height(BACK_GAP),
-            container(header).height(HEADER),
-        ];
+        let mut top = column![back_row(), inset(header)];
         let popular = artist.popular.len().min(POPULAR);
         if popular > 0 {
             let all = Lib(Message::Open(Target::ArtistTracks {
@@ -1157,17 +1263,20 @@ impl Library {
             }));
             top = top
                 .push(Space::new().height(SECTION_GAP))
-                .push(section_title("Популярные треки", Some(("Все треки", all))))
-                .push(Space::new().height(8));
+                .push(inset(section_title(
+                    "Популярные треки",
+                    Some(("Все треки", all)),
+                )))
+                .push(Space::new().height(TITLE_GAP));
             for (index, track) in artist.popular.iter().enumerate().take(POPULAR) {
-                top = top.push(self.track_row(&key, index, index + 1, track, covers));
+                top = top.push(inset(self.track_row(&key, index, index + 1, track, covers)));
             }
         }
         if !artist.albums.is_empty() {
             top = top
                 .push(Space::new().height(SECTION_GAP))
-                .push(section_title("Альбомы", None))
-                .push(Space::new().height(16));
+                .push(inset(section_title("Альбомы", None)))
+                .push(Space::new().height(TITLE_GAP));
         }
         let (columns, side) = grid(self.panel_width);
         let albums = &artist.albums;
@@ -1201,25 +1310,23 @@ impl Library {
                 Style::Body,
                 theme::text_secondary()
             ),
-            Space::new().height(10),
-            list_actions(&key, self.any_playable(&paged.items)),
+            Space::new().height(8),
+            self.list_actions(&key, self.any_playable(&paged.items), false),
         ]
         .spacing(4);
         let top = column![
-            Space::new().height(TOP_PAD),
             back_row(),
-            Space::new().height(BACK_GAP),
-            container(header)
-                .height(TRACKS_HEADER)
-                .center_y(TRACKS_HEADER),
+            inset(header).height(TRACKS_HEADER),
             Space::new().height(HEADER_GAP),
-            list_header(self.panel_width),
+            inset(list_header(self.panel_width)),
         ];
         let tracks = &paged.items;
         let error = paged.error.as_deref();
         self.scroller(self.body(), Some(top.into()), move |index| {
             match tracks.get(index) {
-                Some(track) => Some(self.track_row(&key, index, index + 1, track, covers)),
+                Some(track) => {
+                    Some(inset(self.track_row(&key, index, index + 1, track, covers)).into())
+                }
                 None => Some(self.tail_row(error, Message::RetryPage, turn)),
             }
         })
@@ -1336,7 +1443,7 @@ impl Library {
         } else {
             0.0
         };
-        COLLECTION_TOP + shelves + SECTION_TITLE + SHELF_TITLE_GAP + note
+        COLLECTION_TOP + shelves + SECTION_TITLE + TITLE_GAP + note
     }
 
     /// Обложки полок: они в блоке сверху и все на виду, пока он виден.
@@ -1434,15 +1541,16 @@ impl Library {
             theme::line(title, Style::Display, theme::text_primary()),
             theme::line(subtitle, Style::Body, theme::text_secondary()),
         ]
-        .spacing(4);
+        .spacing(6);
         let head = column![
             Space::new().height(TOP_PAD),
-            container(header).height(COLLECTION_HEADER),
+            inset(header).height(COLLECTION_HEADER),
             Space::new().height(HEADER_GAP),
         ];
         if self.collection_empty() {
             return column![
-                container(head).padding([0.0, PAGE_SIDE]),
+                Space::new().height(LIST_TOP),
+                container(head).padding([0.0, page_side(self.panel_width) - CARD_PAD]),
                 state_block(
                     widgets::badge(Icon::Heart, theme::text_secondary(), theme::surface_2()),
                     "Здесь пока пусто",
@@ -1463,8 +1571,8 @@ impl Library {
         for shelf in self.shelves() {
             top = top.push(self.shelf_view(&shelf, covers, columns, side, row_height));
         }
-        top = top.push(self.collection_list_title());
-        top = top.push(Space::new().height(SHELF_TITLE_GAP));
+        top = top.push(inset(self.collection_list_title()));
+        top = top.push(Space::new().height(TITLE_GAP));
         if self.collection_len() == 0 {
             let note = match (self.section, self.collections.playlist_tab) {
                 (Section::Playlists, PlaylistTab::Own) => {
@@ -1477,8 +1585,7 @@ impl Library {
                 _ => "Отмечайте исполнителей сердцем — они появятся здесь.",
             };
             top = top.push(
-                container(theme::line(note, Style::Body, theme::text_secondary()))
-                    .height(EMPTY_NOTE),
+                inset(theme::line(note, Style::Body, theme::text_secondary())).height(EMPTY_NOTE),
             );
         }
         self.scroller(self.body(), Some(top.into()), move |index| {
@@ -1514,21 +1621,18 @@ impl Library {
         }
         let (own, liked) = ready_arc(self.collections.playlists.as_ref())
             .map_or((0, 0), |all| (all.own.len(), all.liked.len()));
-        let tab = self.collections.playlist_tab;
-        let tabs = row![
-            pill(
-                format!("Вы собрали · {own}"),
-                tab == PlaylistTab::Own,
-                Lib(Message::PlaylistTab(PlaylistTab::Own)),
-            ),
-            pill(
-                format!("Вам понравились · {liked}"),
-                tab == PlaylistTab::Liked,
-                Lib(Message::PlaylistTab(PlaylistTab::Liked)),
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
+        let tab = |tab: PlaylistTab| Some(Lib(Message::PlaylistTab(tab)));
+        let tabs = widgets::segmented(
+            [
+                (format!("Вы собрали · {own}"), tab(PlaylistTab::Own)),
+                (
+                    format!("Вам понравились · {liked}"),
+                    tab(PlaylistTab::Liked),
+                ),
+            ],
+            usize::from(self.collections.playlist_tab == PlaylistTab::Liked),
+            false,
+        );
         container(tabs)
             .height(SECTION_TITLE)
             .center_y(SECTION_TITLE)
@@ -1545,8 +1649,8 @@ impl Library {
         row_height: f32,
     ) -> Element<'a, App> {
         let mut block = column![
-            section_title(shelf.title, shelf.link.clone()),
-            Space::new().height(SHELF_TITLE_GAP)
+            inset(section_title(shelf.title, shelf.link.clone())),
+            Space::new().height(TITLE_GAP)
         ];
         for index in 0..shelf.rows {
             let cards = match shelf.items {
@@ -1588,15 +1692,24 @@ impl Library {
             Some(Lib(Message::SearchSubmit)),
             Lib(Message::ClearCatalogSearch),
         );
-        let tabs = row(SearchKind::ALL.map(|kind| tab_pill(kind, kind == search.tab)))
-            .spacing(8)
-            .align_y(Alignment::Center);
-        let head = column![field, tabs].spacing(16).padding(Padding {
-            top: PAGE_TOP,
-            right: PAGE_SIDE,
-            bottom: 8.0,
-            left: PAGE_SIDE,
-        });
+        let tabs = widgets::segmented(
+            SearchKind::ALL
+                .map(|kind| (kind.title().to_owned(), Some(Lib(Message::SearchTab(kind))))),
+            SearchKind::ALL
+                .iter()
+                .position(|kind| *kind == search.tab)
+                .unwrap_or_default(),
+            false,
+        );
+        let side = page_side(self.panel_width);
+        let head = column![container(field).max_width(SEARCH_FIELD_WIDTH), tabs]
+            .spacing(12)
+            .padding(Padding {
+                top: PAGE_TOP,
+                right: side,
+                bottom: 8.0,
+                left: side,
+            });
         let body: Element<'a, App> = if search.query.is_empty() {
             state_block(
                 widgets::badge(Icon::Search, theme::text_secondary(), theme::surface_2()),
@@ -1618,7 +1731,7 @@ impl Library {
     ) -> Element<'a, App> {
         let search = &self.search;
         let note: Option<Element<'a, App>> = search.corrected.as_ref().map(|corrected| {
-            container(theme::line(
+            inset(theme::line(
                 format!("Показаны результаты по запросу «{corrected}»"),
                 Style::Secondary,
                 theme::text_secondary(),
@@ -1646,12 +1759,16 @@ impl Library {
                     Err(element) => return element,
                 };
                 let key = ListKey::SearchTracks(search.generation);
-                let top = column![].extend(note).push(list_header(self.panel_width));
+                let top = column![]
+                    .extend(note)
+                    .push(inset(list_header(self.panel_width)));
                 let tracks = &paged.items;
                 let error = paged.error.as_deref();
                 self.scroller(self.body(), Some(top.into()), move |index| {
                     match tracks.get(index) {
-                        Some(track) => Some(self.track_row(&key, index, index + 1, track, covers)),
+                        Some(track) => Some(
+                            inset(self.track_row(&key, index, index + 1, track, covers)).into(),
+                        ),
                         None => Some(self.tail_row(error, retry.clone(), turn)),
                     }
                 })
@@ -1731,9 +1848,9 @@ impl Library {
         if let Some(best) = &all.best {
             first = false;
             top = top
-                .push(section_title("Лучший результат", None))
-                .push(Space::new().height(8))
-                .push(self.best_card(best, covers));
+                .push(inset(section_title("Лучший результат", None)))
+                .push(Space::new().height(TITLE_GAP))
+                .push(inset(self.best_card(best, covers)));
         }
         if counts.tracks > 0 {
             if !first {
@@ -1741,11 +1858,11 @@ impl Library {
             }
             first = false;
             top = top
-                .push(section_title("Треки", more(SearchKind::Tracks)))
-                .push(Space::new().height(8));
+                .push(inset(section_title("Треки", more(SearchKind::Tracks))))
+                .push(Space::new().height(TITLE_GAP));
             let key = ListKey::SearchAll(self.search.generation);
             for (index, track) in all.tracks.iter().enumerate().take(counts.tracks) {
-                top = top.push(self.track_row(&key, index, index + 1, track, covers));
+                top = top.push(inset(self.track_row(&key, index, index + 1, track, covers)));
             }
         }
         let rows: [(&str, SearchKind, usize, Element<'a, App>); 3] = [
@@ -1783,8 +1900,8 @@ impl Library {
             }
             first = false;
             top = top
-                .push(section_title(title, more(kind)))
-                .push(Space::new().height(16))
+                .push(inset(section_title(title, more(kind))))
+                .push(Space::new().height(TITLE_GAP))
                 .push(container(cards).height(card_row).clip(true));
         }
         self.scroller(self.body(), Some(top.into()), |_| None)
@@ -1801,7 +1918,11 @@ impl Library {
                 let uri = self.art_track(track).cover_uri.as_deref();
                 let start = Lib(Message::PlayFrom(ListKey::SearchBest(generation), 0));
                 (
-                    widgets::cover(art(covers, Grade::Medium, uri, &track.id), BEST_COVER, 12.0),
+                    widgets::cover(
+                        art(covers, Grade::Medium, uri, &track.id),
+                        BEST_COVER,
+                        CARD_RADIUS,
+                    ),
                     shown.display_title(),
                     format!("Трек · {}", shown.artists_text()),
                     start.clone(),
@@ -1821,7 +1942,7 @@ impl Library {
                     widgets::cover(
                         art(covers, Grade::Medium, self.album_cover(card), &card.id),
                         BEST_COVER,
-                        12.0,
+                        CARD_RADIUS,
                     ),
                     self.album_title(card),
                     kind,
@@ -1855,7 +1976,7 @@ impl Library {
                     widgets::cover(
                         art(covers, Grade::Medium, card.cover_uri.as_deref(), &seed),
                         BEST_COVER,
-                        12.0,
+                        CARD_RADIUS,
                     ),
                     card.title.clone(),
                     "Плейлист".to_owned(),
@@ -1877,7 +1998,7 @@ impl Library {
         .spacing(2)
         .width(Length::Fill)
         .clip(true);
-        let content = row![cover, text, play_fab(enabled.then_some(play))]
+        let content = row![cover, text, play_fab(44.0, enabled.then_some(play))]
             .spacing(14)
             .align_y(Alignment::Center);
         let card = anim::hover_fill(
@@ -1885,9 +2006,9 @@ impl Library {
                 .padding(12)
                 .height(BEST_CARD)
                 .width(Length::Fill),
-            theme::surface_1(),
             theme::surface_2(),
-            widgets::RADIUS_XL,
+            theme::surface_3(),
+            HEADER_RADIUS,
         );
         // Недоступный трек тоже нажимается, как строка списка: плеер ищет
         // копию, иначе показывает «Трек недоступен…». Play у него выключена.
@@ -1985,19 +2106,10 @@ fn header_cover<'a>(
     uri: Option<&str>,
     seed: &str,
     round: bool,
+    side: f32,
 ) -> Element<'a, App> {
-    let radius = if round { HEADER_COVER / 2.0 } else { 12.0 };
-    container(widgets::cover(
-        art(covers, Grade::Medium, uri, seed),
-        HEADER_COVER,
-        radius,
-    ))
-    .style(move |_| container::Style {
-        border: Border::default().rounded(radius),
-        shadow: widgets::cover_shadow(),
-        ..container::Style::default()
-    })
-    .into()
+    let radius = if round { side / 2.0 } else { HEADER_RADIUS };
+    widgets::cover(art(covers, Grade::Medium, uri, seed), side, radius)
 }
 
 /// Исполнители через запятую, каждый с идентификатором — ссылка на его
@@ -2116,7 +2228,7 @@ fn track_cells<'a>(
     let available = flags.playable;
     let (title_color, other_color) = match (available, flags.current) {
         (false, _) => (theme::text_disabled(), theme::text_disabled()),
-        (true, true) => (theme::accent(), theme::text_secondary()),
+        (true, true) => (theme::accent_text(), theme::text_secondary()),
         (true, false) => (theme::text_primary(), theme::text_secondary()),
     };
     let play = Message::PlayFrom(key.clone(), index);
@@ -2128,9 +2240,9 @@ fn track_cells<'a>(
                 theme::text_primary(),
                 Message::TogglePlay,
             ),
-            (true, true, true, false) => anim::equalizer(theme::accent(), !flags.buffering),
+            (true, true, true, false) => anim::equalizer(theme::accent_text(), !flags.buffering),
             (true, true, false, _) => {
-                super::play_cell(Icon::PlayFilled, theme::accent(), Message::TogglePlay)
+                super::play_cell(Icon::PlayFilled, theme::accent_text(), Message::TogglePlay)
             }
             (true, false, _, true) => {
                 super::play_cell(Icon::PlayFilled, theme::text_primary(), play)
@@ -2138,9 +2250,18 @@ fn track_cells<'a>(
             _ => theme::line(number.to_string(), Style::Secondary, theme::text_tertiary()).into(),
         };
     let cover = if available {
-        widgets::cover(super::cover_art(covers, flags.art), 40.0, widgets::RADIUS_M)
+        widgets::cover(
+            super::cover_art(covers, flags.art),
+            super::ROW_COVER,
+            widgets::RADIUS_S,
+        )
     } else {
-        widgets::block(40, 40, theme::surface_3(), widgets::RADIUS_M)
+        widgets::block(
+            super::ROW_COVER,
+            super::ROW_COVER,
+            theme::surface_3(),
+            widgets::RADIUS_S,
+        )
     };
     // Метки плагинов — перед названием: длинное название их не вытеснит.
     let mut name = row![].spacing(6).align_y(Alignment::Center);
@@ -2156,22 +2277,30 @@ fn track_cells<'a>(
     }
     if flags.replaced {
         name = name.push(widgets::with_tooltip(
-            super::plugins::tag("Замена", theme::accent()),
+            super::plugins::tag("Замена", theme::accent_text()),
             "Звук заменён (FckCensor)",
             tooltip::Position::Top,
         ));
     }
-    let name = name.push(theme::line(track.display_title(), Style::Body, title_color));
+    let name = name.push(theme::line(
+        track.display_title(),
+        Style::BodyMedium,
+        title_color,
+    ));
     // «E» стоит перед исполнителями.
     let mut artists = row![].spacing(6).align_y(Alignment::Center);
     if super::plugins::is_explicit(track) {
         artists = artists.push(super::plugins::explicit_badge());
     }
     let artists = artists.push(artist_links(&track.artists, Style::Secondary, other_color));
-    let title = column![name, artists].spacing(2);
-    // Сердце: у лайкнутого трека видно всегда, у остальных — при наведении
-    // на строку. Лайк ставится настоящему треку, а не подмене FckCensor.
-    let like: Element<'a, App> = if flags.liked || flags.hovered {
+    let title = column![name, artists].spacing(1);
+    // Сердце: у лайкнутого трека видно всегда, но в цвет акцента — только в
+    // играющей строке и под мышью, иначе в «Мне нравится» целый столбец
+    // акцента. У остальных — при наведении на строку. Лайк ставится
+    // настоящему треку, а не подмене FckCensor.
+    let like: Element<'a, App> = if flags.liked && !flags.hovered && !flags.current {
+        icon(Icon::HeartFilled, 18.0, theme::text_tertiary()).into()
+    } else if flags.liked || flags.hovered {
         let icon = if flags.liked {
             Icon::HeartFilled
         } else {
@@ -2229,7 +2358,8 @@ fn track_cells<'a>(
 
 /// Шапка страницы: обложка слева, справа подпись, название, автор,
 /// сведения и кнопки.
-fn detail_header<'a>(
+pub(super) fn detail_header<'a>(
+    head: Head,
     cover: Element<'a, App>,
     caption: String,
     title: String,
@@ -2237,26 +2367,35 @@ fn detail_header<'a>(
     stats: String,
     actions: Element<'a, App>,
 ) -> Element<'a, App> {
+    let style = head.title_style(&title);
+    let mut about = column![].extend(byline).spacing(2);
+    about = about.push(theme::line(stats, Style::Body, theme::text_secondary()));
     let info = column![
-        theme::line(caption, Style::BodyStrong, theme::text_secondary()),
-        theme::line(title, Style::Display, theme::text_primary()),
+        theme::line(caption, Style::Secondary, theme::text_secondary()),
+        Space::new().height(4),
+        theme::line(title, style, theme::text_primary()),
+        Space::new().height(head.under_title),
+        about,
+        Space::new().height(head.over_actions),
+        actions,
     ]
-    .extend(byline)
-    .push(theme::line(stats, Style::Body, theme::text_secondary()))
-    .push(Space::new().height(10))
-    .push(actions)
-    .spacing(4)
     .width(Length::Fill);
-    let info = container(info).width(Length::Fill).clip(true);
-    row![cover, info]
-        .spacing(28)
-        .align_y(Alignment::Center)
-        .height(HEADER)
+    // Текст стоит на нижнем крае обложки, а где она заметно ниже текста —
+    // посередине.
+    let align = if head.height > head.cover + 12.0 {
+        Alignment::Center
+    } else {
+        Alignment::End
+    };
+    row![cover, container(info).width(Length::Fill).clip(true)]
+        .spacing(head.gap)
+        .align_y(align)
+        .height(head.height)
         .into()
 }
 
 /// «21 трек · 51 мин».
-fn list_stats(tracks: &[Track]) -> String {
+pub(super) fn list_stats(tracks: &[Track]) -> String {
     let count = tracks.len();
     let mut text = format!("{count} {}", texts::tracks_word(count));
     if count > 0 {
@@ -2268,35 +2407,85 @@ fn list_stats(tracks: &[Track]) -> String {
     text
 }
 
-/// «Слушать» и «Перемешать». Нет доступных треков — кнопки недоступны.
-fn list_actions<'a>(key: &ListKey, playable: bool) -> Element<'a, App> {
-    row![
-        widgets::action(
+/// Промежуток между кнопками шапки.
+const ACTION_GAP: f32 = 8.0;
+
+impl Library {
+    /// «Слушать», «Перемешать» и, если `download`, «Скачать всё». Нет
+    /// доступных треков — кнопки недоступны. Где тесно, подпись остаётся
+    /// только у «Слушать», у других — значки с подсказками.
+    pub(super) fn list_actions<'a>(
+        &self,
+        key: &ListKey,
+        playable: bool,
+        download: bool,
+    ) -> Element<'a, App> {
+        let short = self.head(false).short();
+        let listen = widgets::action(
             Kind::Primary,
             Some(Icon::PlayFilled),
             "Слушать",
             playable.then(|| Lib(Message::PlayList(key.clone()))),
-        ),
-        widgets::action(
-            Kind::Secondary,
-            Some(Icon::Shuffle),
-            "Перемешать",
-            playable.then(|| Lib(Message::ShuffleList(key.clone()))),
-        ),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .into()
+        );
+        let message = playable.then(|| Lib(Message::ShuffleList(key.clone())));
+        let shuffle = if short {
+            widgets::with_tooltip(
+                widgets::icon_button(Icon::Shuffle, Size::M, false, message),
+                "Перемешать",
+                tooltip::Position::Top,
+            )
+        } else {
+            widgets::action(Kind::Secondary, Some(Icon::Shuffle), "Перемешать", message)
+        };
+        let mut actions = row![listen, shuffle]
+            .spacing(ACTION_GAP)
+            .align_y(Alignment::Center);
+        if download && self.can_download() {
+            actions = actions.push(super::downloads::download_all(key, playable, short));
+        }
+        actions.into()
+    }
+
+    /// Страница загружается: кнопка «Назад» сразу, скелетон — если ответ
+    /// задерживается.
+    fn loading_page<'a>(&self, since: Instant, now: Instant, turn: f32) -> Element<'a, App> {
+        if elapsed(since, now) < SKELETON_AFTER {
+            return self.back_alone().into();
+        }
+        column![
+            self.back_alone(),
+            super::skeleton(self.head(true), self.panel_width, turn)
+        ]
+        .into()
+    }
+
+    fn failed_page<'a>(&self, title: &'a str, failure: &Failure) -> Element<'a, App> {
+        column![
+            self.back_alone(),
+            failure_block(title, failure, Some(Lib(Message::RetryPage))),
+        ]
+        .into()
+    }
+
+    /// Кнопка «Назад» там же, где она стоит на готовой странице.
+    fn back_alone<'a>(&self) -> iced::widget::Container<'a, App> {
+        container(back_row()).padding(Padding {
+            top: LIST_TOP,
+            left: page_side(self.panel_width) - CARD_PAD,
+            ..Padding::ZERO
+        })
+    }
 }
 
-/// Кнопка «Назад».
+/// Кнопка «Назад» с отступами, высотой [`BACK`].
 fn back_row<'a>() -> Element<'a, App> {
     container(widgets::with_tooltip(
         widgets::icon_button(Icon::Back, Size::M, false, Some(Lib(Message::Back))),
         "Назад",
         tooltip::Position::Right,
     ))
-    .height(BACK_ROW)
+    .height(BACK)
+    .padding(Padding::default().top(TOP_PAD - BACK_LIFT))
     .into()
 }
 
@@ -2308,11 +2497,7 @@ fn section_title<'a>(title: &'a str, link: Option<(&'a str, App)>) -> Element<'a
     ]
     .align_y(Alignment::Center);
     if let Some((caption, message)) = link {
-        line = line.push(widgets::link(
-            caption.to_owned(),
-            Style::BodyStrong,
-            message,
-        ));
+        line = line.push(widgets::more_link(caption, message));
     }
     container(line)
         .height(SECTION_TITLE)
@@ -2320,17 +2505,17 @@ fn section_title<'a>(title: &'a str, link: Option<(&'a str, App)>) -> Element<'a
         .into()
 }
 
-/// Круглая кнопка Play 44 px; без сообщения — недоступна.
-fn play_fab<'a>(message: Option<App>) -> Element<'a, App> {
+/// Круглая кнопка Play стороной `side`; без сообщения — недоступна.
+fn play_fab<'a>(side: f32, message: Option<App>) -> Element<'a, App> {
     let enabled = message.is_some();
     let color = if enabled {
         theme::on_accent()
     } else {
         theme::text_disabled()
     };
-    let play = button(center(icon(Icon::PlayFilled, 20.0, color)))
-        .width(44)
-        .height(44)
+    let play = button(center(icon(Icon::PlayFilled, side * 0.5, color)))
+        .width(side)
+        .height(side)
         .padding(0)
         .style(|_, status| button::Style {
             background: Some(
@@ -2338,7 +2523,7 @@ fn play_fab<'a>(message: Option<App>) -> Element<'a, App> {
                     button::Status::Hovered => theme::accent_hover(),
                     button::Status::Pressed => theme::accent_pressed(),
                     button::Status::Disabled => theme::surface_3(),
-                    button::Status::Active => theme::accent(),
+                    button::Status::Active => theme::accent_fill(),
                 }
                 .into(),
             ),
@@ -2354,46 +2539,6 @@ pub(super) fn empty_search_text(query: &str, tab: SearchKind) -> String {
     match tab {
         SearchKind::All => format!("По запросу «{query}» ничего не найдено."),
         _ => format!("По запросу «{query}» нет: {}.", tab.title().to_lowercase()),
-    }
-}
-
-/// Вкладка поиска — «таблетка».
-fn tab_pill<'a>(kind: SearchKind, selected: bool) -> Element<'a, App> {
-    pill(
-        kind.title().to_owned(),
-        selected,
-        Lib(Message::SearchTab(kind)),
-    )
-}
-
-/// Вкладка-«таблетка»: выбранная подсвечена.
-fn pill<'a>(label: String, selected: bool, message: App) -> Element<'a, App> {
-    let color = if selected {
-        theme::text_primary()
-    } else {
-        theme::text_secondary()
-    };
-    let pill = button(theme::line(label, Style::BodyStrong, color))
-        .padding([8, 16])
-        .style(move |_, status| button::Style {
-            background: match (selected, status) {
-                (true, _) | (false, button::Status::Pressed) => Some(theme::surface_3().into()),
-                _ => None,
-            },
-            border: Border::default().rounded(widgets::ROUND),
-            ..button::Style::default()
-        })
-        .on_press(message);
-    if selected {
-        pill.into()
-    } else {
-        anim::hover_fill(
-            pill,
-            theme::clear(theme::surface_2()),
-            theme::surface_2(),
-            widgets::ROUND,
-        )
-        .into()
     }
 }
 
@@ -2430,56 +2575,55 @@ fn paged_cards_row<'a, T>(
     (row.saturating_mul(columns) < items.len()).then(|| cards_row(row, columns, side, items, card))
 }
 
-/// Карточка: обложка, название, подпись. Щелчок открывает страницу, кнопка
-/// Play при наведении — сразу включает.
+/// Форма обложки в карточке: у исполнителя круг.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Square,
+    Round,
+}
+
+/// Карточка шириной `side` вместе с полями: обложка `art`, название, подпись.
+/// Щелчок открывает страницу, кнопка Play при наведении — сразу включает.
 fn card<'a>(
-    cover: Element<'a, App>,
+    art: CoverArt<'_>,
+    shape: Shape,
     side: f32,
     title: String,
     subtitle: impl Into<Element<'a, App>>,
     open: Target,
 ) -> Element<'a, App> {
+    let side = (side - 2.0 * CARD_PAD).max(1.0);
+    let radius = match shape {
+        Shape::Square => CARD_RADIUS,
+        Shape::Round => side / 2.0,
+    };
     let base = column![
-        cover,
+        widgets::cover(art, side, radius),
         Space::new().height(10),
         theme::line(title, Style::BodyStrong, theme::text_primary()),
-        Space::new().height(2),
         subtitle.into(),
     ]
     .width(side)
     .clip(true);
-    let play = button(center(icon(Icon::PlayFilled, 20.0, theme::on_accent())))
-        .width(44)
-        .height(44)
-        .padding(0)
-        .style(|_, status| button::Style {
-            background: Some(
-                match status {
-                    button::Status::Hovered => theme::accent_hover(),
-                    button::Status::Pressed => theme::accent_pressed(),
-                    _ => theme::accent(),
-                }
-                .into(),
-            ),
-            border: Border::default().rounded(widgets::ROUND),
-            shadow: widgets::raised_shadow(),
-            ..button::Style::default()
-        })
-        .on_press(Lib(Message::PlayCard(open.clone())));
-    let overlay = column![
-        container(widgets::with_tooltip(
-            play,
-            "Слушать",
-            tooltip::Position::Top
-        ))
+    // На круглой обложке угла нет: кнопка посередине.
+    let align = match shape {
+        Shape::Square => Alignment::End,
+        Shape::Round => Alignment::Center,
+    };
+    let overlay = container(play_fab(36.0, Some(Lib(Message::PlayCard(open.clone())))))
         .width(side)
         .height(side)
-        .padding(10)
-        .align_x(Alignment::End)
-        .align_y(Alignment::End),
-    ]
-    .width(side);
-    mouse_area(hover(base, overlay))
+        .padding(8)
+        .align_x(align)
+        .align_y(align);
+    let plate = anim::hover_fill(
+        container(hover(base, column![overlay].width(side))).padding(CARD_PAD),
+        theme::clear(theme::surface_2()),
+        theme::surface_2(),
+        HEADER_RADIUS,
+    )
+    .pressed(theme::surface_3());
+    mouse_area(plate)
         .interaction(mouse::Interaction::Pointer)
         .on_press(Lib(Message::Open(open)))
         .into()
@@ -2508,11 +2652,8 @@ fn album_card<'a>(
 ) -> Element<'a, App> {
     let note = album_note(album, library.album_artists(album));
     card(
-        widgets::cover(
-            art(covers, Grade::Medium, library.album_cover(album), &album.id),
-            side,
-            12.0,
-        ),
+        art(covers, Grade::Medium, library.album_cover(album), &album.id),
+        Shape::Square,
         side,
         library.album_title(album),
         caption(note),
@@ -2522,16 +2663,13 @@ fn album_card<'a>(
 
 fn artist_card<'a>(covers: &'a Covers, artist: &'a ArtistCard, side: f32) -> Element<'a, App> {
     card(
-        widgets::cover(
-            art(
-                covers,
-                Grade::Medium,
-                artist.cover_uri.as_deref(),
-                &artist.id,
-            ),
-            side,
-            side / 2.0,
+        art(
+            covers,
+            Grade::Medium,
+            artist.cover_uri.as_deref(),
+            &artist.id,
         ),
+        Shape::Round,
         side,
         artist.name.clone(),
         caption(artist_note(artist)),
@@ -2564,7 +2702,7 @@ fn top_artist_card<'a>(covers: &'a Covers, top: &'a TopArtist, side: f32) -> Ele
     let (mark, color, hint) = match top.trend {
         Some(Trend::Up) => (Icon::TrendUp, theme::growth(), "Поднялся в топе"),
         Some(Trend::Down) => (Icon::TrendDown, theme::error(), "Опустился в топе"),
-        Some(Trend::New) => (Icon::TrendNew, theme::accent(), "Новый в топе"),
+        Some(Trend::New) => (Icon::TrendNew, theme::accent_text(), "Новый в топе"),
         Some(Trend::Same) | None => (
             Icon::TrendSame,
             theme::text_tertiary(),
@@ -2588,16 +2726,13 @@ fn top_artist_card<'a>(covers: &'a Covers, top: &'a TopArtist, side: f32) -> Ele
     }
     let artist = &top.card;
     card(
-        widgets::cover(
-            art(
-                covers,
-                Grade::Medium,
-                artist.cover_uri.as_deref(),
-                &artist.id,
-            ),
-            side,
-            side / 2.0,
+        art(
+            covers,
+            Grade::Medium,
+            artist.cover_uri.as_deref(),
+            &artist.id,
         ),
+        Shape::Round,
         side,
         artist.name.clone(),
         container(line).height(18).center_y(18),
@@ -2616,11 +2751,8 @@ fn personal_card<'a>(
     };
     let seed = format!("{}:{}", playlist.owner, playlist.kind);
     card(
-        widgets::cover(
-            art(covers, Grade::Medium, playlist.cover_uri.as_deref(), &seed),
-            side,
-            12.0,
-        ),
+        art(covers, Grade::Medium, playlist.cover_uri.as_deref(), &seed),
+        Shape::Square,
         side,
         playlist.title.clone(),
         container(theme::label(
@@ -2665,11 +2797,8 @@ fn playlist_card<'a>(
 ) -> Element<'a, App> {
     let seed = format!("{}:{}", playlist.owner, playlist.kind);
     card(
-        widgets::cover(
-            art(covers, Grade::Medium, playlist.cover_uri.as_deref(), &seed),
-            side,
-            12.0,
-        ),
+        art(covers, Grade::Medium, playlist.cover_uri.as_deref(), &seed),
+        Shape::Square,
         side,
         playlist.title.clone(),
         caption(playlist_note(playlist)),
@@ -2680,39 +2809,11 @@ fn playlist_card<'a>(
     )
 }
 
-/// Страница загружается: кнопка «Назад» сразу, скелетон — если ответ
-/// задерживается.
-fn loading_page<'a>(since: Instant, now: Instant, turn: f32) -> Element<'a, App> {
-    let back = container(back_row()).padding(Padding {
-        top: PAGE_TOP,
-        right: PAGE_SIDE,
-        bottom: 0.0,
-        left: PAGE_SIDE,
-    });
-    if elapsed(since, now) < SKELETON_AFTER {
-        return back.into();
-    }
-    column![back, skeleton(turn)].into()
-}
-
 fn loading_grid<'a>(since: Instant, now: Instant, turn: f32) -> Element<'a, App> {
     if elapsed(since, now) < SKELETON_AFTER {
         return Space::new().into();
     }
     center(widgets::waiting("Загружаем…".to_owned(), turn)).into()
-}
-
-fn failed_page<'a>(title: &'a str, failure: &Failure) -> Element<'a, App> {
-    column![
-        container(back_row()).padding(Padding {
-            top: PAGE_TOP,
-            right: PAGE_SIDE,
-            bottom: 0.0,
-            left: PAGE_SIDE,
-        }),
-        failure_block(title, failure, Some(Lib(Message::RetryPage))),
-    ]
-    .into()
 }
 
 /// Блок ошибки: без сети — свой значок и текст, «не найдено» — без
@@ -2816,9 +2917,9 @@ mod tests {
     fn all_top_adds_up_blocks_and_gaps() {
         let counts = all_counts(&all_sample(20, 10, true), 5);
         let card_row = 200.0;
-        let best = SECTION_TITLE + 8.0 + BEST_CARD;
-        let tracks = SECTION_TITLE + 8.0 + span_of(ALL_TRACKS, ROW);
-        let albums = SECTION_TITLE + 16.0 + card_row;
+        let best = SECTION_TITLE + TITLE_GAP + BEST_CARD;
+        let tracks = SECTION_TITLE + TITLE_GAP + span_of(ALL_TRACKS, ROW);
+        let albums = SECTION_TITLE + TITLE_GAP + card_row;
         let expected = best + tracks + albums + 2.0 * SECTION_GAP;
         assert!((all_top(counts, false, card_row) - expected).abs() < 0.01);
         assert!(
@@ -2851,9 +2952,33 @@ mod tests {
             assert!((2..=MAX_COLUMNS).contains(&columns), "{width}: {columns}");
             assert!(side >= 1.0 || side.is_nan(), "{width}: {side}");
         }
-        // Окно 1280 с развёрнутым меню: пять колонок, как на макете.
-        assert_eq!(grid(1280.0 - super::super::SIDEBAR - 1.0).0, 5);
+        // Окно 1280 с развёрнутым меню: шесть колонок, как на макете.
+        assert_eq!(grid(1280.0 - super::super::SIDEBAR - 1.0).0, 6);
         assert_eq!(grid_rows(11, 5), 3);
         assert_eq!(grid_rows(3, 0), 3);
+    }
+
+    #[test]
+    fn head_shrinks_with_the_page() {
+        let wide = Head::at(1040.0, 668.0, false);
+        assert_eq!((wide.cover, wide.title), (184.0, Style::Hero));
+        assert!(!wide.short());
+        // Низкое окно, открытая очередь, самая узкая страница.
+        let low = Head::at(720.0, 468.0, false);
+        let queue = Head::at(600.0, 468.0, false);
+        let tight = Head::at(340.0, 468.0, false);
+        assert!(wide.height > low.height);
+        assert!(low.height >= queue.height && queue.height > tight.height);
+        assert!(queue.short() && tight.short());
+        // Строка с автором добавляет высоту, но обложку не меняет.
+        let byline = Head::at(1040.0, 668.0, true);
+        assert!(byline.height >= wide.height);
+        assert_eq!(byline.cover, wide.cover);
+        // Длинное название набираем мельче, короткое — крупно.
+        assert_eq!(wide.title_style("Депо"), Style::Hero);
+        assert_eq!(
+            wide.title_style("Письмо, которое мы так и не отправили"),
+            Style::Display
+        );
     }
 }

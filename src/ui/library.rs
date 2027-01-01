@@ -39,8 +39,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iced::widget::{
-    Space, button, center, column, container, hover, mouse_area, row, scrollable, slider,
-    text_input, tooltip, vertical_slider,
+    Space, button, center, column, container, hover, mouse_area, row, scrollable, slider, tooltip,
+    vertical_slider,
 };
 use iced::{
     Alignment, Border, Color, Element, Length, Padding, Point, Rectangle, Subscription, Task, mouse,
@@ -50,6 +50,7 @@ use super::Message as App;
 use super::Message::Library as Lib;
 use super::anim;
 use super::covers::{Art, Avatar, Covers, Grade};
+use super::dark;
 use super::filter;
 use super::gate;
 use super::history;
@@ -60,8 +61,9 @@ use super::palette;
 use super::pointer;
 use super::queue::{self, ListKey, Queue, Rng};
 use super::queue_store;
+use super::rail;
 use super::scroll;
-use super::settings;
+use super::settings::{self, controls};
 use super::theme::{self, Style};
 use super::visualizer::{self, Analyzer};
 use super::widgets::{self, CoverArt, Kind, Size};
@@ -94,20 +96,24 @@ pub use volume::VolumePrefs;
 pub use wave::Msg as WaveMsg;
 use wave::{Leave, Wave};
 
-/// Высота строки трека.
+/// Высота строки трека и обложка в ней.
 const ROW: f32 = 56.0;
+const ROW_COVER: f32 = 44.0;
 /// Сколько строк строить сверх видимых, сверху и снизу.
 const OVERSCAN: usize = 8;
 /// Отступ над первой строкой и под последней.
 const LIST_TOP: f32 = 8.0;
-const LIST_BOTTOM: f32 = 8.0;
+const LIST_BOTTOM: f32 = 24.0;
 /// Список для прокрутки по команде и поле поиска для Ctrl + F.
 const LIST_ID: &str = "liked-list";
 const SEARCH_ID: &str = "liked-search";
 /// Высота поля поиска.
-const SEARCH_HEIGHT: f32 = 44.0;
-/// Отступ полосы прокрутки от правого края.
-const RAIL_RIGHT: f32 = 6.0;
+const SEARCH_HEIGHT: f32 = 40.0;
+/// Шире поле не растягивается: запросы короткие.
+const SEARCH_WIDTH: f32 = 360.0;
+/// Отступ под полем поиска в «Мне нравится» и место под «Ничего не нашлось».
+const SEARCH_GAP: f32 = 12.0;
+const NOTHING_FOUND: f32 = 300.0;
 /// Громкость, которую возвращает кнопка звука, если громкость была нулевой.
 const UNMUTE_VOLUME: f32 = 0.5;
 /// Через сколько показывать скелетон: быстрые ответы не мигают.
@@ -117,44 +123,85 @@ pub const SIDEBAR: f32 = 232.0;
 pub const SIDEBAR_COLLAPSED: f32 = 72.0;
 /// Боковой отступ содержимого меню и сторона кнопки сворачивания.
 const SIDEBAR_PAD: f32 = 12.0;
-const NAV_RADIUS: f32 = 15.0;
-const PAGE_RADIUS: f32 = 24.0;
+const NAV_RADIUS: f32 = widgets::RADIUS_M;
+/// Острова — страница, панель справа от неё и плеер — лежат на базе окна с
+/// промежутком между ними.
+const PAGE_RADIUS: f32 = widgets::RADIUS_XL;
 const PAGE_GAP: f32 = 8.0;
 const TOGGLE: f32 = 32.0;
 /// Уже этой ширины меню показывает только иконки (пока сворачивается).
 const SIDEBAR_ICONS_BELOW: f32 = 150.0;
 /// Кнопки и перемотка в середине плеера.
 const CONTROLS: f32 = 440.0;
-/// Непрозрачность столбиков спектра под плеером.
-const SPECTRUM_ALPHA: f32 = 0.25;
-/// Полноэкранный плеер: заголовок окна, строка с крестиком, плеер и
-/// подписи под обложкой по высоте; поля по бокам; пределы обложки.
-const FULLSCREEN_CHROME: f32 = gate::TITLE_BAR_HEIGHT + 40.0 + 89.0 + 110.0;
-const FULLSCREEN_SIDE: f32 = 64.0;
+/// Непрозрачность столбиков спектра под плеером у основания; кверху они
+/// тают (см. `surface.wgsl`).
+const SPECTRUM_ALPHA: f32 = 0.42;
+/// Окно уже этого — полноэкранный плеер поджимает поля и шрифт.
+const FULLSCREEN_NARROW: f32 = 1100.0;
+/// Обложка в нём: доля ширины окна, сколько высоты оставить на остальное
+/// (заголовок окна, плеер, подписи и воздух) и пределы. Крупнее 560 она мылится:
+/// сама картинка 600 px.
+const FULLSCREEN_COVER: f32 = 0.37;
+const FULLSCREEN_CHROME: f32 = 330.0;
 const FULLSCREEN_COVER_MIN: f32 = 160.0;
 const FULLSCREEN_COVER_MAX: f32 = 560.0;
+/// Отступы текста песни от заголовка окна и от плеера.
+const FULLSCREEN_LYRICS_TOP: f32 = 48.0;
+const FULLSCREEN_LYRICS_BOTTOM: f32 = 16.0;
+/// С какой доли открытия проступают подписи: сначала встаёт обложка.
+const FULLSCREEN_TEXT_FROM: f32 = 0.45;
+/// Промежуток между названием и исполнителем под большой обложкой.
+const FULLSCREEN_ARTIST_GAP: f32 = 2.0;
 /// Вуаль поверх размытого фона.
 const FULLSCREEN_SCRIM: f32 = 0.25;
+/// Остров плеера на полном экране и ещё не сыгранная часть дорожки: база в
+/// полсилы и белый, чтобы их было видно на любой обложке.
+const FULLSCREEN_PLATE: f32 = 0.5;
+const FULLSCREEN_TRACK: f32 = 0.22;
 /// Затемнение заглушки на фоне: как у размытой обложки (120 из 256).
 const PLACEHOLDER_DIM: f32 = 0.53;
-const PLAYER_CHROME: f32 = 20.0 * 2.0 + 16.0 * 2.0 + 1.0;
+/// Всё, кроме трёх частей плеера: поля, два промежутка и пиксель запаса.
+const PLAYER_CHROME: f32 = PLAYER_PAD + PLAYER_SIDE + 16.0 * 2.0 + 1.0;
 /// Поля раздела: сверху и по бокам.
-pub(super) const PAGE_TOP: f32 = 32.0;
-pub(super) const PAGE_SIDE: f32 = 40.0;
+pub(super) const PAGE_TOP: f32 = 28.0;
+pub(super) const PAGE_SIDE: f32 = 32.0;
+/// Страница не шире этого — уже тесная (рядом открыта очередь или текст), а
+/// не шире второго — совсем узкая.
+const MIDDLE_PAGE: f32 = 640.0;
+const NARROW_PAGE: f32 = 460.0;
+
+/// Поля по бокам страницы шириной `width`.
+pub(super) fn page_side(width: f32) -> f32 {
+    if width > MIDDLE_PAGE {
+        PAGE_SIDE
+    } else if width > NARROW_PAGE {
+        22.0
+    } else {
+        16.0
+    }
+}
+
 /// Правый край плеера: промежуток между его элементами, ширина кнопки и
 /// отступ после значка качества (`Space` в `player_bar`).
-const EXTRAS_GAP: f32 = 4.0;
+const EXTRAS_GAP: f32 = 2.0;
 const EXTRAS_BUTTON: f32 = 32.0;
-const EXTRAS_BADGE_SPACE: f32 = 8.0;
+const EXTRAS_BADGE_SPACE: f32 = 6.0;
 /// Оценка ширины значка качества: CaptionStrong 12 px полужирным, берём с
-/// запасом на символ; поля кнопки 8 по бокам и рамка 1 с каждой стороны.
+/// запасом на символ; поля кнопки 6 по бокам и рамка 1 с каждой стороны.
 const BADGE_CHAR: f32 = 7.5;
-const BADGE_FRAME: f32 = 8.0 * 2.0 + 2.0;
+const BADGE_FRAME: f32 = 6.0 * 2.0 + 2.0;
 /// Ширина середины плеера в узком окне.
-const CONTROLS_COMPACT: f32 = 300.0;
-/// Середина тесного плеера: ровно ряд кнопок узкого окна (шесть кнопок
-/// 32 + 40 + 48 + 40 + 32 + 32 и пять промежутков по 8).
-const CONTROLS_TIGHT: f32 = 264.0;
+const CONTROLS_COMPACT: f32 = 290.0;
+/// Кнопки в середине плеера: сторона обычной и кнопки воспроизведения.
+const CONTROL: f32 = 34.0;
+const PLAY: f32 = 44.0;
+/// До какой доли уменьшается уходящий значок «играть» или «пауза».
+const PLAY_GLYPH_MIN: f32 = 0.6;
+/// Промежуток между ними, обычный и в узком окне.
+const CONTROL_GAP: f32 = 8.0;
+const CONTROL_GAP_COMPACT: f32 = 6.0;
+/// Середина тесного плеера: ровно ряд кнопок узкого окна.
+const CONTROLS_TIGHT: f32 = 5.0 * CONTROL + PLAY + 5.0 * CONTROL_GAP_COMPACT;
 /// Узкому плееру меньше этого места под название — плеер тесный
 /// (крупный масштаб): середина ужимается до кнопок, правый край — до
 /// [`TITLE_MIN`] под название.
@@ -168,27 +215,38 @@ const SOUND_PANEL_WIDTH: f32 = 520.0;
 const SOUND_PANEL_HEIGHT: f32 = 420.0;
 const SOUND_PANEL_MARGIN: f32 = 16.0;
 const SOUND_PANEL_GAP: f32 = 10.0;
-/// Высота плеера и его правый отступ.
-const PLAYER_HEIGHT: f32 = 88.0;
-const PLAYER_SIDE: f32 = 20.0;
-const PLAYER_INSET: f32 = 6.0;
+/// Высота плеера вместе с промежутками над островом и под ним.
+const PLAYER_HEIGHT: f32 = 80.0 + 2.0 * PAGE_GAP;
+/// Поле внутри острова плеера и правый отступ содержимого от края окна.
+const PLAYER_PAD: f32 = 12.0;
+const PLAYER_SIDE: f32 = PAGE_GAP + PLAYER_PAD;
+/// Обложка в плеере и её скругление.
+const PLAYER_COVER: f32 = 56.0;
+const PLAYER_COVER_RADIUS: f32 = 8.0;
+/// Высота области перемотки: линия тонкая, а попасть в неё должно быть легко.
+const SEEK_HEIGHT: f32 = 18.0;
+/// Насколько бледнеют название и кнопки, пока тянут дорожку.
+const SEEK_FADE: f32 = 0.75;
 
-/// Подложка и маска спектра должны совпадать вплоть до края скругления.
-fn player_padding() -> Padding {
-    Padding::default()
-        .right(PAGE_GAP)
-        .top(PLAYER_INSET)
-        .bottom(PLAYER_INSET)
+/// Поля вокруг острова плеера. Слева место уже оставлено меню, а в
+/// полноэкранном плеере меню нет. Подложка и маска спектра должны совпадать
+/// вплоть до края скругления.
+fn player_padding(fullscreen: bool) -> Padding {
+    Padding {
+        left: if fullscreen { PAGE_GAP } else { 0.0 },
+        ..Padding::new(PAGE_GAP)
+    }
 }
 
 /// Значок громкости: сторона кнопки; он последний справа в плеере.
 const VOLUME_ICON_SIDE: f32 = 32.0;
-/// Всплывающая панель громкости: размеры «таблетки», высота ползунка и
-/// зазор до плеера (через него курсор переходит со значка на панель).
-const VOLUME_PANEL_WIDTH: f32 = 44.0;
-const VOLUME_PANEL_HEIGHT: f32 = 188.0;
-const VOLUME_SLIDER_HEIGHT: f32 = 126.0;
-const VOLUME_PANEL_GAP: f32 = 23.0;
+/// Всплывающая панель громкости: размеры карточки, высота ползунка и зазор
+/// между ней и значком (через него курсор переходит со значка на панель):
+/// карточка встаёт в промежутке над островом плеера.
+const VOLUME_PANEL_WIDTH: f32 = 48.0;
+const VOLUME_PANEL_HEIGHT: f32 = 168.0;
+const VOLUME_SLIDER_HEIGHT: f32 = 116.0;
+const VOLUME_PANEL_GAP: f32 = (PLAYER_HEIGHT - VOLUME_ICON_SIDE) / 2.0;
 /// Сколько панель громкости остаётся после ухода курсора.
 const VOLUME_CLOSE_DELAY: Duration = Duration::from_millis(250);
 /// Появление и исчезновение панели громкости.
@@ -223,6 +281,32 @@ struct Split {
     extras: f32,
     /// Тесный плеер: правый край фиксированной ширины, остальное — названию.
     tight: bool,
+}
+
+impl Split {
+    /// Где в острове плеера кнопка воспроизведения, доля его ширины: от неё
+    /// расходится спектр.
+    fn play(self, bar_width: f32, compact: bool) -> f32 {
+        let free = (bar_width - PLAYER_CHROME - self.controls).max(0.0);
+        let title = match (self.tight, compact) {
+            (true, _) => free - self.extras,
+            (false, true) => free * 3.0 / 5.0,
+            (false, false) => free / 2.0,
+        };
+        // В узком окне слева от кнопки на одну меньше, чем справа.
+        let shift = if compact {
+            (CONTROL + CONTROL_GAP_COMPACT) / 2.0
+        } else {
+            0.0
+        };
+        let x = PLAYER_PAD + title + 16.0 + self.controls / 2.0 - shift;
+        let plate = bar_width - PAGE_GAP;
+        if plate > 0.0 {
+            (x / plate).clamp(0.0, 1.0)
+        } else {
+            0.5
+        }
+    }
 }
 
 /// Деление плеера шириной `bar_width`: то, что остаётся после полей и
@@ -717,8 +801,12 @@ struct PlayerMotion {
     /// Трек, обложка которого сейчас в плеере.
     cover_now: Option<Track>,
     cover_fade: Animation<bool>,
-    /// Ручка и заливка ползунков проявляются при наведении.
+    /// Дорожка перемотки под мышью: она толще и с ручкой.
     seek_hover: Animation<bool>,
+    /// Дорожку тянут: она ещё толще, над точкой время, остальное бледнеет.
+    seek_grab: Animation<bool>,
+    /// Звук идёт: на паузе обложка «Моей волны» чуть меньше.
+    playing: Animation<bool>,
     /// Панель «Настройки звука»: открыта или закрыта.
     sound_panel: Animation<bool>,
     /// Всплывающая панель громкости: показана или спрятана.
@@ -741,6 +829,8 @@ impl PlayerMotion {
             cover_now: None,
             cover_fade: anim::settled(true, anim::COVER),
             seek_hover: anim::settled(false, anim::HOVER),
+            seek_grab: anim::settled(false, anim::GRAB),
+            playing: anim::settled(false, anim::FULLSCREEN),
             sound_panel: anim::menu(),
             volume_panel: Animation::new(false)
                 .duration(VOLUME_PANEL_FADE)
@@ -757,6 +847,8 @@ impl PlayerMotion {
         self.pulse.is_animating(now)
             || self.cover_fade.is_animating(now)
             || self.seek_hover.is_animating(now)
+            || self.seek_grab.is_animating(now)
+            || self.playing.is_animating(now)
             || self.sound_panel.is_animating(now)
             || self.volume_panel.is_animating(now)
             || self.volume_close_at.is_some()
@@ -1280,7 +1372,8 @@ impl Library {
             return if self.tracks().is_empty() {
                 Task::none()
             } else {
-                iced::widget::operation::focus(SEARCH_ID)
+                // Поле стоит в шапке и прокручивается вместе со списком.
+                Task::batch([self.jump(0.0), iced::widget::operation::focus(SEARCH_ID)])
             };
         }
         if self.section == Section::Search && self.stack.is_empty() {
@@ -1357,6 +1450,11 @@ impl Library {
         self.listen_sync();
         // Последняя очередь: смена трека, пауза, раз в несколько секунд игры.
         self.queue_save_sync();
+        if self.motion.playing.value() != self.player.playing {
+            self.motion
+                .playing
+                .go_mut(self.player.playing, Instant::now());
+        }
         let queued = Task::batch(std::mem::take(&mut self.tasks));
         // Текст песни: открыли панель или сменился трек — запрашиваем.
         let lyrics = self.lyrics_sync();
@@ -1617,12 +1715,16 @@ impl Library {
             }
             Message::SeekDrag(position) => {
                 if self.current_duration().is_some() {
+                    if self.player.seeking.is_none() {
+                        self.motion.seek_grab.go_mut(true, Instant::now());
+                    }
                     self.player.seeking = Some(position);
                 }
                 None
             }
             Message::SeekCommit => {
                 if let Some(position) = self.player.seeking.take() {
+                    self.motion.seek_grab.go_mut(false, Instant::now());
                     self.seek_to(position);
                 }
                 None
@@ -1906,6 +2008,10 @@ impl Library {
             self.motion.cover_fade = anim::entering(anim::COVER, now);
         }
         self.motion.pulse = anim::entering(anim::PANEL, now);
+        // Трек сменился, пока тянули дорожку: отпускать уже нечего.
+        if self.player.seeking.is_some() {
+            self.motion.seek_grab.go_mut(false, now);
+        }
         let player = &mut self.player;
         player.playing = true;
         player.loaded = true;
@@ -2110,7 +2216,7 @@ impl Library {
         // Появление — как у меню трека и волны: короткий сдвиг от значка без
         // масштаба, чтобы строки не дрожали.
         let content = anim::motion(column![header, settings::sound_options(prefs)].spacing(12))
-            .reveal(theme::surface_2(), frame.content);
+            .reveal(theme::popover(), frame.content);
         let card = container(content)
             .width(place.width)
             .padding(20)
@@ -2349,7 +2455,6 @@ impl Library {
                     palette,
                     eq,
                     eq_name: &settings_state.eq_name,
-                    width,
                     pixel_scale: self.pixel_scale(prefs),
                     update: &settings_state.update,
                     tray: settings_state.tray,
@@ -2390,7 +2495,6 @@ impl Library {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .padding(Padding::default().right(PAGE_GAP)),
-            Space::new().height(1),
             self.player_bar(
                 covers,
                 compact,
@@ -2412,8 +2516,9 @@ impl Library {
 
     /// Полноэкранный плеер поверх окна: размытая обложка на фоне, крупная
     /// обложка слева, место под текст песни справа, плеер внизу. Выезжает
-    /// снизу. `title_bar` — заголовок окна: за него окно по-прежнему можно
-    /// таскать. `None` — плеер закрыт.
+    /// снизу, а обложка летит на место из плеера внизу окна (`sidebar` — ширина
+    /// меню слева от него). `title_bar` — заголовок окна: за него окно
+    /// по-прежнему можно таскать. `None` — плеер закрыт.
     #[allow(clippy::too_many_arguments)]
     pub fn fullscreen<'a>(
         &'a self,
@@ -2422,6 +2527,7 @@ impl Library {
         now: Instant,
         compact: bool,
         window: iced::Size,
+        sidebar: f32,
         turn: f32,
         title_bar: Element<'a, App>,
     ) -> Option<Element<'a, App>> {
@@ -2461,10 +2567,9 @@ impl Library {
             _ => Space::new().into(),
         };
 
-        let side = ((window.height - FULLSCREEN_CHROME) * 0.9)
-            .min((window.width - 3.0 * FULLSCREEN_SIDE) / 2.0)
-            .clamp(FULLSCREEN_COVER_MIN, FULLSCREEN_COVER_MAX);
-        let radius = 16.0;
+        let stage = Stage::at(window);
+        let side = stage.side;
+        let radius = widgets::RADIUS_L;
         let base = widgets::cover(small.unwrap_or(CoverArt::Loading), side, radius);
         let cover: Element<'a, App> = match big {
             Some((big, opacity)) if opacity >= 1.0 => {
@@ -2479,64 +2584,76 @@ impl Library {
         let cover = container(cover).style(move |_| container::Style {
             background: Some(theme::surface_2().into()),
             border: Border::default().rounded(radius),
-            shadow: widgets::cover_shadow(),
+            shadow: iced::Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.42),
+                offset: iced::Vector::new(0.0, 24.0),
+                blur_radius: 60.0,
+            },
             ..container::Style::default()
         });
-        let title = track.map_or_else(|| "Ничего не играет".to_owned(), Track::display_title);
-        // Исполнители — ссылки, как в официальном клиенте: щелчок открывает
-        // страницу исполнителя и сворачивает плеер. Длинный список — в две
-        // строки, дальше обрезается.
-        let artist: Element<'a, App> = match track {
-            Some(track) if track.artists.iter().any(|artist| artist.id.is_some()) => {
-                let (_, line, _) = Style::Headline.metrics();
-                container(browse::artist_lines(
-                    &track.artists,
-                    Style::Headline,
-                    theme::text_secondary(),
-                ))
-                .width(side)
-                .max_height(line * 2.0)
-                .clip(true)
-                .into()
-            }
-            Some(track) => marquee(
-                track.artists_text(),
-                Style::Headline,
-                theme::text_secondary(),
-            )
-            .into(),
-            None => Space::new().into(),
-        };
-        let about = column![
-            cover,
-            column![
-                marquee(title, Style::Display, theme::text_primary()),
-                artist
+        // Обложка лежит отдельным слоем: на место она летит из плеера, а лист в
+        // это время выезжает снизу. Подписи — над ней, иначе её тень легла бы на
+        // название.
+        let (flight, scale) = stage.flight(window, sidebar, shown);
+        let cover = container(anim::motion(cover).offset(flight.x, flight.y).scale(scale)).padding(
+            Padding::default()
+                .top(gate::TITLE_BAR_HEIGHT + stage.top)
+                .left(stage.pad),
+        );
+
+        // Подписи и текст песни проступают, когда обложка уже почти на месте.
+        let ink = ((shown - FULLSCREEN_TEXT_FROM) / (1.0 - FULLSCREEN_TEXT_FROM)).clamp(0.0, 1.0);
+        let words = {
+            let _ink = theme::Ink::enter(ink);
+            let title = track.map_or_else(|| "Ничего не играет".to_owned(), Track::display_title);
+            let second = theme::text_primary();
+            let second = theme::alpha(second, second.a * 0.78);
+            // Исполнители — ссылки, как в официальном клиенте: щелчок открывает
+            // страницу исполнителя и сворачивает плеер. Длинный список — в две
+            // строки, дальше обрезается.
+            let artist: Element<'a, App> = match track {
+                Some(track) if track.artists.iter().any(|artist| artist.id.is_some()) => {
+                    let (_, line, _) = Style::Subhead.metrics();
+                    container(browse::artist_lines(&track.artists, Style::Subhead, second))
+                        .width(side)
+                        .max_height(line * 2.0)
+                        .clip(true)
+                        .into()
+                }
+                Some(track) => marquee(track.artists_text(), Style::Subhead, second).into(),
+                None => Space::new().into(),
+            };
+            let about = column![
+                Space::new().height(stage.top + side + stage.under_cover),
+                marquee(title, stage.title, theme::text_primary()),
+                Space::new().height(FULLSCREEN_ARTIST_GAP),
+                artist,
             ]
-            .spacing(6)
-            .width(side),
-        ]
-        .spacing(28)
-        .width(side);
-        let lyrics = self.lyrics_fullscreen(turn);
-        let body = row![about, lyrics]
-            .spacing(FULLSCREEN_SIDE)
-            .padding([0.0, FULLSCREEN_SIDE])
-            .align_y(Alignment::Center)
-            .height(Length::Fill);
-        let close = container(widgets::with_tooltip(
-            widgets::icon_button(
-                Icon::Close,
-                Size::M,
-                false,
-                Some(Lib(Message::Fullscreen(false))),
-            ),
-            "Свернуть · Esc",
-            tooltip::Position::Left,
-        ))
-        // Справа: там же, где кнопка, которая открывает плеер.
-        .align_right(Length::Fill)
-        .padding([0.0, 24.0]);
+            .width(side);
+            let lyrics = container(self.lyrics_fullscreen(stage.lyrics, turn)).padding(
+                Padding::default()
+                    .top(FULLSCREEN_LYRICS_TOP)
+                    .bottom(FULLSCREEN_LYRICS_BOTTOM),
+            );
+            let close = container(widgets::with_tooltip(
+                fullscreen_close(),
+                "Свернуть · Esc",
+                tooltip::Position::Left,
+            ))
+            // Справа: там же, где кнопка, которая открывает плеер.
+            .align_right(Length::Fill)
+            .padding(Padding::default().top(8).right(20));
+            dark::faded(
+                iced::widget::stack![
+                    row![about, lyrics]
+                        .spacing(stage.gap)
+                        .padding([0.0, stage.pad])
+                        .height(Length::Fill),
+                    close,
+                ],
+                ink,
+            )
+        };
         let player = self.player_bar(
             covers,
             compact,
@@ -2546,7 +2663,8 @@ impl Library {
             prefs.visualizer,
             true,
         );
-        let layers = iced::widget::stack![
+        let below = window.height * (1.0 - shown);
+        let sheet = iced::widget::stack![
             fill(|| container::Style {
                 background: Some(theme::bg().into()),
                 ..container::Style::default()
@@ -2557,13 +2675,20 @@ impl Library {
                 background: Some(theme::alpha(theme::bg(), FULLSCREEN_SCRIM).into()),
                 ..container::Style::default()
             }),
-            column![title_bar, close, body, player],
         ]
         .width(Length::Fill)
         .height(Length::Fill);
-        let sheet =
-            anim::motion(iced::widget::opaque(layers)).offset(0.0, window.height * (1.0 - shown));
-        Some(sheet.into())
+        let content = column![title_bar, words, player]
+            .width(Length::Fill)
+            .height(Length::Fill);
+        Some(
+            iced::widget::stack![
+                anim::motion(iced::widget::opaque(sheet)).offset(0.0, below),
+                cover,
+                anim::motion(content).offset(0.0, below),
+            ]
+            .into(),
+        )
     }
 
     /// Меню шириной `width`: узкое — только иконки.
@@ -2643,14 +2768,14 @@ impl Library {
             .padding(Padding {
                 top: 16.0,
                 right: 12.0,
-                bottom: 6.0,
+                bottom: 4.0,
                 left: 12.0,
             })
             .into()
         };
         let mut menu = column![
             brand,
-            Space::new().height(12),
+            Space::new().height(8),
             item(Section::Wave),
             item(Section::Search),
             collection,
@@ -2669,7 +2794,7 @@ impl Library {
         let menu = menu
             .push(Space::new().height(Length::Fill))
             .push(item(Section::Settings))
-            .push(Space::new().height(8))
+            .push(Space::new().height(4))
             .push(self.account_card(compact, pixel_scale))
             .spacing(2)
             .width(width)
@@ -2684,16 +2809,12 @@ impl Library {
             menu_index(self.section, stats_visible),
             self.nav_glide.map(|(_, started)| started),
             glide,
-            theme::surface_2(),
+            theme::base_selected(),
             NAV_RADIUS,
         );
         let menu = scrollable(scroll::at_least(menu, height))
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new()
-                    .width(4)
-                    .scroller_width(4)
-                    .margin(2),
-            ))
+            .direction(scroll::bar(scroll::EDGE))
+            .style(scroll::thin)
             .width(width)
             .height(Length::Fill);
         container(scroll::smooth(menu))
@@ -2756,7 +2877,7 @@ impl Library {
             avatar,
             column![
                 theme::line(name, Style::BodyStrong, theme::text_primary()),
-                theme::line("Плюс активен", Style::Caption, theme::accent()),
+                theme::line("Плюс активен", Style::Caption, theme::text_tertiary()),
             ]
             .width(Length::Fill),
         ]
@@ -2767,18 +2888,18 @@ impl Library {
             .width(Length::Fill)
             .style(|_, status| button::Style {
                 background: match status {
-                    button::Status::Pressed => Some(theme::surface_3().into()),
+                    button::Status::Pressed => Some(theme::surface_2().into()),
                     _ => None,
                 },
-                border: Border::default().rounded(12),
+                border: Border::default().rounded(NAV_RADIUS),
                 ..button::Style::default()
             })
             .on_press(open);
         anim::hover_fill(
             card,
-            theme::clear(theme::surface_2()),
-            theme::surface_2(),
-            12.0,
+            theme::clear(theme::base_hover()),
+            theme::base_hover(),
+            NAV_RADIUS,
         )
         .into()
     }
@@ -2786,7 +2907,11 @@ impl Library {
     fn liked<'a>(&'a self, covers: &'a Covers, turn: f32) -> Element<'a, App> {
         match &self.likes {
             Likes::Loading { skeleton: false } => Space::new().into(),
-            Likes::Loading { skeleton: true } => skeleton(turn),
+            Likes::Loading { skeleton: true } => column![
+                Space::new().height(PAGE_TOP),
+                skeleton(self.head(false), self.panel_width, turn)
+            ]
+            .into(),
             Likes::Failed(failure) => {
                 let (badge, text) = if failure.kind == FailureKind::Offline {
                     (
@@ -2809,72 +2934,115 @@ impl Library {
                     ),
                 )
             }
-            Likes::Ready(tracks) if tracks.is_empty() => column![
-                container(liked_header(tracks, None)).padding(Padding {
-                    top: PAGE_TOP,
-                    right: PAGE_SIDE,
-                    bottom: 0.0,
-                    left: PAGE_SIDE,
-                }),
-                state_block(
-                    widgets::badge(Icon::Heart, theme::text_secondary(), theme::surface_2()),
-                    "Здесь пока пусто",
-                    "Отмечайте треки сердцем — они появятся в «Мне нравится».".to_owned(),
-                    widgets::action(
-                        Kind::Secondary,
-                        Some(Icon::Search),
-                        "Найти музыку",
-                        Some(Lib(Message::Nav(Section::Search))),
-                    ),
-                ),
-            ]
-            .into(),
-            Likes::Ready(tracks) => {
-                let body: Element<'a, App> = if self.shown_count() == 0 {
+            Likes::Ready(tracks) if tracks.is_empty() => {
+                let side = page_side(self.panel_width);
+                column![
+                    container(self.liked_header(tracks)).padding(Padding {
+                        top: PAGE_TOP,
+                        right: side,
+                        bottom: 0.0,
+                        left: side,
+                    }),
                     state_block(
-                        widgets::badge(Icon::Search, theme::text_secondary(), theme::surface_2()),
-                        "Ничего не нашлось",
-                        format!(
-                            "В «Мне нравится» нет треков по запросу «{}».",
-                            self.query.trim()
-                        ),
+                        widgets::badge(Icon::Heart, theme::text_secondary(), theme::surface_2()),
+                        "Здесь пока пусто",
+                        "Отмечайте треки сердцем — они появятся в «Мне нравится».".to_owned(),
                         widgets::action(
                             Kind::Secondary,
-                            Some(Icon::Close),
-                            "Сбросить поиск",
-                            Some(Lib(Message::ClearSearch)),
+                            Some(Icon::Search),
+                            "Найти музыку",
+                            Some(Lib(Message::Nav(Section::Search))),
                         ),
-                    )
-                } else {
-                    column![
-                        container(list_header(self.panel_width)).padding(Padding {
-                            top: 20.0,
-                            right: PAGE_SIDE,
-                            bottom: 0.0,
-                            left: PAGE_SIDE,
-                        }),
-                        self.liked_rows(tracks, covers),
-                    ]
-                    .into()
-                };
-                column![
-                    container(liked_header(tracks, Some(self.can_download()))).padding(Padding {
-                        top: PAGE_TOP,
-                        right: PAGE_SIDE,
-                        bottom: 0.0,
-                        left: PAGE_SIDE,
-                    }),
-                    container(search_box(&self.query)).padding(Padding {
-                        top: 24.0,
-                        right: PAGE_SIDE,
-                        bottom: 0.0,
-                        left: PAGE_SIDE,
-                    }),
-                    body,
+                    ),
                 ]
                 .into()
             }
+            Likes::Ready(tracks) => self.liked_rows(tracks, covers),
         }
+    }
+
+    /// Блок над строками «Мне нравится»: шапка, поиск и заголовок таблицы.
+    /// Прокручивается вместе с ними: в низком окне шапка иначе съела бы
+    /// половину места. Высота — в [`Self::liked_top`].
+    fn liked_head<'a>(&'a self, tracks: &'a [Track]) -> Element<'a, App> {
+        // Поле поиска всегда на одном месте в дереве виджетов, даже когда
+        // ничего не нашлось: иначе при вводе оно теряло бы фокус.
+        let below: Element<'a, App> = if self.shown_count() == 0 {
+            container(state_block(
+                widgets::badge(Icon::Search, theme::text_secondary(), theme::surface_2()),
+                "Ничего не нашлось",
+                format!(
+                    "В «Мне нравится» нет треков по запросу «{}».",
+                    self.query.trim()
+                ),
+                widgets::action(
+                    Kind::Secondary,
+                    Some(Icon::Close),
+                    "Сбросить поиск",
+                    Some(Lib(Message::ClearSearch)),
+                ),
+            ))
+            .height(NOTHING_FOUND)
+            .into()
+        } else {
+            browse::inset(list_header(self.panel_width)).into()
+        };
+        column![
+            Space::new().height(browse::TOP_PAD),
+            browse::inset(self.liked_header(tracks)),
+            Space::new().height(browse::HEADER_GAP),
+            browse::inset(search_box(&self.query)),
+            Space::new().height(SEARCH_GAP),
+            below,
+        ]
+        .into()
+    }
+
+    /// Высота [`Self::liked_head`].
+    fn liked_top(&self) -> f32 {
+        let below = if self.shown_count() == 0 {
+            NOTHING_FOUND
+        } else {
+            browse::LIST_HEADER
+        };
+        browse::TOP_PAD
+            + self.head(false).height
+            + browse::HEADER_GAP
+            + SEARCH_HEIGHT
+            + SEARCH_GAP
+            + below
+    }
+
+    /// Шапка «Мне нравится»: плитка с сердцем, сколько треков и кнопки (если
+    /// есть что слушать).
+    fn liked_header<'a>(&self, tracks: &[Track]) -> Element<'a, App> {
+        let head = self.head(false);
+        let tile = container(center(icon(
+            Icon::HeartFilled,
+            head.cover * 0.4,
+            theme::on_accent(),
+        )))
+        .width(head.cover)
+        .height(head.cover)
+        .style(|_| container::Style {
+            background: Some(theme::liked_tile()),
+            border: Border::default().rounded(12),
+            ..container::Style::default()
+        });
+        let actions = if tracks.is_empty() {
+            Space::new().into()
+        } else {
+            self.list_actions(&ListKey::Liked, true, true)
+        };
+        browse::detail_header(
+            head,
+            tile.into(),
+            "Коллекция".to_owned(),
+            "Мне нравится".to_owned(),
+            None,
+            browse::list_stats(tracks),
+            actions,
+        )
     }
 
     /// Строки «Мне нравится». Номер в строке — номер трека во всём списке,
@@ -2886,12 +3054,41 @@ impl Library {
             ListKey::LikedFound(self.query.clone())
         };
         let filtered = !matches!(key, ListKey::Liked);
-        self.scroller(self.body(), None, move |row| {
+        let head = self.liked_head(tracks);
+        self.scroller(self.body(), Some(head), move |row| {
             let index = self.shown_at(row)?;
             let track = tracks.get(index)?;
             let at = if filtered { row } else { index };
-            Some(self.track_row(&key, at, index + 1, track, covers))
+            Some(browse::inset(self.track_row(&key, at, index + 1, track, covers)).into())
         })
+    }
+
+    /// Сыгранная доля трека в плеере, а пока дорожку тянут — доля точки,
+    /// куда её отпустят.
+    fn played(&self) -> f32 {
+        let at = self.player.seeking.unwrap_or(self.player.position);
+        at / self.current_duration().unwrap_or(0.0).max(1.0)
+    }
+
+    /// Значок кнопки Play. «Играть» и «пауза» сменяют друг друга: один
+    /// уменьшается и тает, другой на его месте вырастает.
+    fn play_glyph<'a>(&self, size: f32, color: Color, now: Instant) -> Element<'a, App> {
+        let pause = anim::progress(&self.motion.playing, now).clamp(0.0, 1.0);
+        let layer = |name: Icon, shown: f32| {
+            let glyph = icon(name, size, theme::alpha(color, color.a * shown));
+            anim::motion(glyph).scale(PLAY_GLYPH_MIN + (1.0 - PLAY_GLYPH_MIN) * shown)
+        };
+        if pause <= 0.0 {
+            icon(Icon::PlayFilled, size, color).into()
+        } else if pause >= 1.0 {
+            icon(Icon::PauseFilled, size, color).into()
+        } else {
+            iced::widget::stack![
+                layer(Icon::PlayFilled, 1.0 - pause),
+                layer(Icon::PauseFilled, pause),
+            ]
+            .into()
+        }
     }
 
     /// `bar_width` — ширина плеера: от неё зависит, сколько кнопок и значок
@@ -2917,6 +3114,19 @@ impl Library {
             .map(|track| Lib(Message::ToggleLike(track.clone())));
         let on = |message: Message| has_track.then_some(Lib(message));
         let motion = &self.motion;
+        // На полном экране остров лежит на обложке и полупрозрачный.
+        let (plate, track_color) = if fullscreen {
+            (
+                theme::alpha(theme::bg(), FULLSCREEN_PLATE),
+                theme::alpha(Color::WHITE, FULLSCREEN_TRACK),
+            )
+        } else {
+            (theme::surface_1(), theme::surface_4())
+        };
+        let seek = self.seek_row(now, 36.0, true, track_color);
+        // Пока тянут дорожку, остальное бледнеет: видно только место в песне.
+        let ink = 1.0 - SEEK_FADE * anim::progress(&motion.seek_grab, now);
+        let faded = theme::Ink::enter(ink);
 
         let (cover, title, artist): (Element<'a, App>, String, String) = match track {
             Some(track) => (
@@ -2925,32 +3135,37 @@ impl Library {
                     track,
                     motion.cover_from.as_ref(),
                     anim::progress(&motion.cover_fade, now),
-                    56.0,
-                    13.0,
+                    PLAYER_COVER,
+                    PLAYER_COVER_RADIUS,
                 ),
                 track.display_title(),
                 track.artists_text(),
             ),
             None => (
                 container(center(icon(Icon::Empty, 24.0, theme::text_secondary())))
-                    .width(56)
-                    .height(56)
-                    .style(|_| surface_2(13.0))
+                    .width(PLAYER_COVER)
+                    .height(PLAYER_COVER)
+                    .style(|_| surface_2(PLAYER_COVER_RADIUS))
                     .into(),
                 "Ничего не играет".to_owned(),
                 "Выберите трек в списке".to_owned(),
             ),
         };
+        // Пока открывается или закрывается полноэкранный плеер, эта обложка
+        // летит над окном (см. [`Stage::flight`]), а здесь её место пустует.
+        let flying = !fullscreen && anim::progress(&self.fullscreen, now) > 0.0;
         // Щелчок по обложке открывает полноэкранный плеер; при наведении на
         // ней проступает значок «развернуть».
-        let cover: Element<'a, App> = if has_track && !fullscreen {
-            let glyph: Element<'a, App> = icon(Icon::Expand, 20.0, theme::text_primary()).into();
+        let cover: Element<'a, App> = if flying {
+            Space::new().width(PLAYER_COVER).height(PLAYER_COVER).into()
+        } else if has_track && !fullscreen {
+            let glyph: Element<'a, App> = icon(Icon::Expand, 20.0, Color::WHITE).into();
             let badge = container(center(glyph))
-                .width(56)
-                .height(56)
+                .width(PLAYER_COVER)
+                .height(PLAYER_COVER)
                 .style(|_| container::Style {
-                    background: Some(theme::alpha(theme::bg(), 0.5).into()),
-                    border: Border::default().rounded(13.0),
+                    background: Some(theme::alpha(Color::BLACK, 0.55).into()),
+                    border: Border::default().rounded(PLAYER_COVER_RADIUS),
                     ..container::Style::default()
                 });
             let cover = widgets::with_tooltip(
@@ -2990,7 +3205,7 @@ impl Library {
             .width(Length::Fill);
             // Ведомый: чей трек играет.
             if let Some(caption) = self.together_caption() {
-                lines = lines.push(theme::line(caption, Style::Caption, theme::accent()));
+                lines = lines.push(theme::line(caption, Style::Caption, theme::accent_text()));
             }
             lines.into()
         } else {
@@ -3013,7 +3228,13 @@ impl Library {
                 .width(Length::Fill),
         )
         .on_right_press(Lib(Message::TrackMenu(track_menu::Msg::OpenPlayer)));
-        let split = split(bar_width, compact);
+        // На полном экране плеер стоит с промежутком и слева тоже.
+        let inner_width = if fullscreen {
+            bar_width - PAGE_GAP
+        } else {
+            bar_width
+        };
+        let split = split(inner_width, compact);
         let now_playing = container(now_playing).width(match (split.tight, compact) {
             (true, _) => Length::Fill,
             (false, true) => Length::FillPortion(3),
@@ -3026,14 +3247,14 @@ impl Library {
             theme::text_disabled()
         };
         // Пока звук ждёт сеть — спиннер, как в макете.
-        let glyph = match (player.playing, player.buffering) {
-            (true, true) => spinner(22.0, glyph_color, turn),
-            (true, false) => icon(Icon::PauseFilled, 22.0, glyph_color),
-            (false, _) => icon(Icon::PlayFilled, 22.0, glyph_color),
+        let glyph: Element<'a, App> = if player.playing && player.buffering {
+            spinner(22.0, glyph_color, turn).into()
+        } else {
+            self.play_glyph(22.0, glyph_color, now)
         };
         let play = button(center(glyph))
-            .width(48)
-            .height(48)
+            .width(PLAY)
+            .height(PLAY)
             .padding(0)
             .style(|_, status| button::Style {
                 background: match status {
@@ -3046,7 +3267,13 @@ impl Library {
             })
             .on_press_maybe(on(Message::TogglePlay));
         let play: Element<'a, App> = if has_track {
-            anim::hover_fill(play, theme::accent(), theme::accent_hover(), widgets::ROUND).into()
+            anim::hover_fill(
+                play,
+                theme::accent_fill(),
+                theme::accent_hover(),
+                widgets::ROUND,
+            )
+            .into()
         } else {
             play.into()
         };
@@ -3074,81 +3301,53 @@ impl Library {
         };
         // «Не нравится» работает в «Моей волне»: пропуск, отзыв и запись в
         // аккаунт. В узком окне его нет: место нужнее названию трека.
-        let mut buttons = row![].spacing(8).align_y(Alignment::Center);
+        let control = |name: Icon, glyph: f32, active: bool, on_press: Option<App>| {
+            widgets::icon_button_sized(name, CONTROL, glyph, active, on_press)
+        };
+        let gap = if compact {
+            CONTROL_GAP_COMPACT
+        } else {
+            CONTROL_GAP
+        };
+        let mut buttons = row![].spacing(gap).align_y(Alignment::Center);
         if !compact {
-            buttons = buttons.push(widgets::icon_button(
+            buttons = buttons.push(control(
                 Icon::Dislike,
-                Size::S,
+                18.0,
                 false,
                 in_wave.then_some(Lib(Message::Wave(WaveMsg::Dislike))),
             ));
         }
         let shuffle: Element<'a, App> = if in_wave {
             widgets::with_tooltip(
-                widgets::icon_button(Icon::Shuffle, Size::S, false, None),
+                control(Icon::Shuffle, 18.0, false, None),
                 "В «Моей волне» перемешивания нет",
                 tooltip::Position::Top,
             )
         } else {
-            widgets::icon_button(
-                Icon::Shuffle,
-                Size::S,
-                shuffle_on,
-                on(Message::ToggleShuffle),
-            )
+            control(Icon::Shuffle, 18.0, shuffle_on, on(Message::ToggleShuffle))
         };
         let buttons = buttons.extend([
             shuffle,
-            widgets::icon_button(Icon::PreviousFilled, Size::M, false, on(Message::Previous)),
+            control(Icon::PreviousFilled, 20.0, false, on(Message::Previous)),
             play.into(),
-            widgets::icon_button(Icon::NextFilled, Size::M, false, on(Message::Next)),
-            widgets::icon_button(repeat_icon, Size::S, repeat_on, on(Message::CycleRepeat)),
+            control(Icon::NextFilled, 20.0, false, on(Message::Next)),
+            control(repeat_icon, 18.0, repeat_on, on(Message::CycleRepeat)),
             // Сердце закрашено, только если трек в «Мне нравится».
-            widgets::icon_button(
+            control(
                 if liked {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
-                Size::S,
+                18.0,
                 liked,
                 like_message,
             ),
         ]);
-
-        // Без длительности трек играет, но перематывать некуда.
-        let total = self.current_duration();
-        let seekable = has_track && total.is_some();
-        // Пока тянут ползунок, слева время точки, куда отпустят.
-        let shown = player.seeking.unwrap_or(player.position);
-        let position = total.map_or(shown, |total| shown.min(total));
-        let total_text = match (track, total) {
-            (Some(_), None) => "-:--".to_owned(),
-            (_, total) => clock(total.unwrap_or(0.0)),
-        };
-        let range_end = total.unwrap_or(0.0).max(1.0);
-        let seek = row![
-            theme::line(clock(position), Style::Caption, theme::text_tertiary())
-                .width(36)
-                .align_x(Alignment::End),
-            mouse_area(bar(
-                0.0..=range_end,
-                position.min(range_end),
-                seekable,
-                anim::progress(&motion.seek_hover, now),
-                |value| Lib(Message::SeekDrag(value)),
-                Some(Lib(Message::SeekCommit)),
-            ))
-            .on_enter(Lib(Message::SeekHover(true)))
-            .on_exit(Lib(Message::SeekHover(false))),
-            theme::line(total_text, Style::Caption, theme::text_tertiary()).width(36),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
         // Края плеера одинаковой ширины, поэтому кнопки по центру. В узком
         // окне левому краю с названием отдаём больше.
-        let controls = column![buttons, seek]
-            .spacing(4)
+        let controls = column![dark::faded(buttons, ink), seek]
             .align_x(Alignment::Center)
             .width(split.controls);
 
@@ -3276,28 +3475,40 @@ impl Library {
             (false, false) => Length::FillPortion(1),
         });
 
+        drop(faded);
         let bar = container(
-            row![now_playing, controls, extras]
-                .spacing(16)
-                .padding([0.0, PLAYER_SIDE])
-                .align_y(Alignment::Center),
+            row![
+                dark::faded(now_playing, ink),
+                controls,
+                dark::faded(extras, ink)
+            ]
+            .spacing(16)
+            .padding(Padding {
+                left: if fullscreen { PLAYER_SIDE } else { PLAYER_PAD },
+                right: PLAYER_SIDE,
+                ..Padding::ZERO
+            })
+            .align_y(Alignment::Center),
         )
         .height(PLAYER_HEIGHT)
         .center_y(PLAYER_HEIGHT);
-        // Спектр — тихим слоем под кнопками. Слой есть всегда, без звука он
-        // пустой: если бы он появлялся вместе со спектром, виджеты плеера
-        // создавались бы заново и нажатая кнопка забывала бы о нажатии. Так
-        // терялся первый щелчок по окну без фокуса: с фокусом оживает спектр.
+        // Спектр — тихим слоем под кнопками, расходится от Play. Слой есть
+        // всегда, без звука он пустой: если бы он появлялся вместе со
+        // спектром, виджеты плеера создавались бы заново и нажатая кнопка
+        // забывала бы о нажатии. Так терялся первый щелчок по окну без фокуса:
+        // с фокусом оживает спектр.
         let spectrum: Element<'a, App> = if visualizer && self.spectrum.moving() {
             // Цвет волны: акцент, а с VibeColorizer — цвет трека.
-            let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA);
-            let radius = if fullscreen { 0.0 } else { widgets::RADIUS_XL };
-            container(visualizer::bars(self.spectrum.levels(), color, radius))
-                .padding(if fullscreen {
-                    Padding::default().top(14)
-                } else {
-                    player_padding()
-                })
+            let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA * ink);
+            let bars = visualizer::bars(
+                self.spectrum.levels(),
+                color,
+                PAGE_RADIUS,
+                split.play(inner_width, compact),
+                fullscreen,
+            );
+            container(bars)
+                .padding(player_padding(fullscreen))
                 .height(PLAYER_HEIGHT)
                 .into()
         } else {
@@ -3309,20 +3520,16 @@ impl Library {
         let bar: Element<'a, App> = iced::widget::stack![spectrum, bar].into();
         // Подложка с полями не двигает кнопки и область колеса. Громкость
         // и её панель привязаны к тому же правому краю, что и на полном экране.
-        let bar = if fullscreen {
-            bar
-        } else {
-            let plate = container(widgets::block(
-                Length::Fill,
-                Length::Fill,
-                theme::surface_2(),
-                widgets::RADIUS_XL,
-            ))
-            .padding(player_padding())
-            .width(Length::Fill)
-            .height(PLAYER_HEIGHT);
-            iced::widget::stack![plate, bar].into()
-        };
+        let plate = container(widgets::block(
+            Length::Fill,
+            Length::Fill,
+            plate,
+            PAGE_RADIUS,
+        ))
+        .padding(player_padding(fullscreen))
+        .width(Length::Fill)
+        .height(PLAYER_HEIGHT);
+        let bar = iced::widget::stack![plate, bar];
         // Колесо мыши над плеером меняет громкость.
         mouse_area(bar)
             .on_scroll(|delta| {
@@ -3335,6 +3542,51 @@ impl Library {
                 }
             })
             .into()
+    }
+
+    /// Перемотка: время слева, дорожка и, если `with_total`, длительность
+    /// справа. Подписи шириной `time_width`, `track_color` — ещё не сыгранная
+    /// часть дорожки.
+    fn seek_row(
+        &self,
+        now: Instant,
+        time_width: f32,
+        with_total: bool,
+        track_color: Color,
+    ) -> Element<'_, App> {
+        let has_track = self.current_shown().is_some();
+        // Без длительности трек играет, но перематывать некуда.
+        let total = self.current_duration();
+        // Пока тянут дорожку, слева время точки, куда отпустят.
+        let grabbed = self.player.seeking.is_some();
+        let shown = self.player.seeking.unwrap_or(self.player.position);
+        let position = total.map_or(shown, |total| shown.min(total));
+        let (style, color) = if grabbed {
+            (Style::CaptionStrong, theme::text_primary())
+        } else {
+            (Style::Caption, theme::text_secondary())
+        };
+        let touch = rail::Touch {
+            hover: anim::progress(&self.motion.seek_hover, now),
+            grab: anim::progress(&self.motion.seek_grab, now),
+        };
+        let mut line = row![
+            theme::line(clock(position), style, color)
+                .width(time_width)
+                .align_x(Alignment::End),
+            seek_bar(position, total.filter(|_| has_track), touch, track_color),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        if with_total {
+            let text = match (has_track, total) {
+                (true, None) => "-:--".to_owned(),
+                (_, total) => clock(total.unwrap_or(0.0)),
+            };
+            line = line
+                .push(theme::line(text, Style::Caption, theme::text_secondary()).width(time_width));
+        }
+        line.into()
     }
 
     /// Всплывающая панель громкости над значком: проценты и вертикальный
@@ -3361,16 +3613,13 @@ impl Library {
             .height(VOLUME_SLIDER_HEIGHT)
             .style(|_, _| slider::Style {
                 rail: slider::Rail {
-                    backgrounds: (theme::accent().into(), theme::surface_4().into()),
+                    // Цветная здесь не нужна: акцент — у того, что играет.
+                    backgrounds: (theme::text_primary().into(), theme::surface_4().into()),
                     width: 4.0,
                     border: Border::default().rounded(2),
                 },
                 handle: slider::Handle {
-                    // Ручка-пилюля: поперёк дорожки на всю ширину ползунка.
-                    shape: slider::HandleShape::Rectangle {
-                        width: 6,
-                        border_radius: 3.0.into(),
-                    },
+                    shape: slider::HandleShape::Circle { radius: 6.0 },
                     background: theme::text_primary().into(),
                     border_width: 0.0,
                     border_color: Color::TRANSPARENT,
@@ -3388,13 +3637,13 @@ impl Library {
             .spacing(12)
             .align_x(Alignment::Center),
         )
-        .reveal(theme::surface_2(), frame.content);
+        .reveal(theme::popover(), frame.content);
         let card = container(content)
             .width(VOLUME_PANEL_WIDTH)
             .height(VOLUME_PANEL_HEIGHT)
-            .padding([16.0, 0.0])
+            .padding([14.0, 0.0])
             .center_x(VOLUME_PANEL_WIDTH)
-            .style(move |_| widgets::popover_card(frame.shell, VOLUME_PANEL_WIDTH / 2.0));
+            .style(move |_| widgets::popover_card(frame.shell, 12.0));
         // Панель растёт вверх от значка. Область захвата ползунка неподвижна.
         let shrink = 0.12 * (1.0 - frame.motion);
         let card = anim::motion(card)
@@ -3438,48 +3687,40 @@ impl Library {
 /// iced ручка длинного списка — точка), колесо прокручивает плавно. Тачпад и
 /// клавиши — как обычно у `scrollable`.
 fn scrolling<'a>(library: &Library, list: Element<'a, App>, total: f32) -> Element<'a, App> {
-    let list = scrollable(container(list).padding(Padding {
-        top: 0.0,
-        right: PAGE_SIDE,
-        bottom: 0.0,
-        left: PAGE_SIDE,
-    }))
-    .id(LIST_ID)
-    .direction(scrollable::Direction::Vertical(
-        scrollable::Scrollbar::hidden(),
-    ))
-    .on_scroll(|viewport| Lib(Message::Scrolled(viewport)))
-    .height(Length::Fill)
-    .style(|_, _| {
-        let rail = scrollable::Rail {
-            background: None,
-            border: Border::default(),
-            scroller: scrollable::Scroller {
-                background: Color::TRANSPARENT.into(),
+    let side = page_side(library.panel_width) - browse::CARD_PAD;
+    let list = scrollable(container(list).padding([0.0, side]))
+        .id(LIST_ID)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::hidden(),
+        ))
+        .on_scroll(|viewport| Lib(Message::Scrolled(viewport)))
+        .height(Length::Fill)
+        .style(|_, _| {
+            let rail = scrollable::Rail {
+                background: None,
                 border: Border::default(),
-            },
-        };
-        scrollable::Style {
-            container: container::Style::default(),
-            vertical_rail: rail,
-            horizontal_rail: rail,
-            gap: None,
-            auto_scroll: scrollable::AutoScroll {
-                background: theme::surface_3().into(),
-                border: Border::default().rounded(widgets::ROUND),
-                shadow: widgets::raised_shadow(),
-                icon: theme::text_primary(),
-            },
-        }
-    });
+                scroller: scrollable::Scroller {
+                    background: Color::TRANSPARENT.into(),
+                    border: Border::default(),
+                },
+            };
+            scrollable::Style {
+                container: container::Style::default(),
+                vertical_rail: rail,
+                horizontal_rail: rail,
+                gap: None,
+                auto_scroll: scrollable::AutoScroll {
+                    background: theme::surface_3().into(),
+                    border: Border::default().rounded(widgets::ROUND),
+                    shadow: widgets::raised_shadow(),
+                    icon: theme::text_primary(),
+                },
+            }
+        });
     let rail = row![
         Space::new().width(Length::Fill),
-        container(scroll::rail(library.scroll_y, total, |offset| {
+        scroll::rail(library.scroll_y, total, |offset| {
             Lib(Message::ScrollTo(offset))
-        }))
-        .padding(Padding {
-            right: RAIL_RIGHT,
-            ..Padding::ZERO
         }),
     ];
     iced::widget::stack![
@@ -3533,7 +3774,7 @@ pub(super) fn avatar<'a>(
     ))
     .center(size)
     .style(|_| container::Style {
-        background: Some(theme::avatar()),
+        background: Some(theme::tint(0.12).into()),
         border: Border::default().rounded(widgets::ROUND),
         ..container::Style::default()
     })
@@ -3551,6 +3792,84 @@ fn scroll_list(offset: f32) -> Task<Message> {
             y: Some(offset),
         },
     )
+}
+
+/// Раскладка полноэкранного плеера в окне `window`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stage {
+    /// Поля по бокам и промежуток между обложкой и текстом песни.
+    pad: f32,
+    gap: f32,
+    /// Сторона обложки, её отступ от заголовка окна и от названия под ней.
+    side: f32,
+    top: f32,
+    under_cover: f32,
+    title: Style,
+    lyrics: Style,
+}
+
+impl Stage {
+    fn at(window: iced::Size) -> Self {
+        let narrow = window.width < FULLSCREEN_NARROW;
+        let side = (window.width * FULLSCREEN_COVER)
+            .min(window.height - FULLSCREEN_CHROME)
+            .clamp(FULLSCREEN_COVER_MIN, FULLSCREEN_COVER_MAX);
+        let (pad, gap, under_cover, title, lyrics) = if narrow {
+            (48.0, 56.0, 16.0, Style::LyricsNarrow, Style::LyricsNarrow)
+        } else {
+            (64.0, 72.0, 20.0, Style::Display, Style::Lyrics)
+        };
+        // Обложка с подписью — по центру между заголовком окна и плеером.
+        // Исполнители считаются одной строкой: со второй обложка не сдвинется.
+        let (_, title_line, _) = title.metrics();
+        let (_, artist_line, _) = Style::Subhead.metrics();
+        let text = under_cover + title_line + FULLSCREEN_ARTIST_GAP + artist_line;
+        let room = window.height - gate::TITLE_BAR_HEIGHT - PLAYER_HEIGHT;
+        Self {
+            pad,
+            gap,
+            side,
+            top: ((room - side - text) / 2.0).max(0.0),
+            under_cover,
+            title,
+            lyrics,
+        }
+    }
+
+    /// Где обложка, когда плеер открыт на долю `shown`: сдвиг от своего места и
+    /// масштаб. Путь начинается у обложки в плеере внизу окна, слева от
+    /// которого меню шириной `sidebar`.
+    fn flight(&self, window: iced::Size, sidebar: f32, shown: f32) -> (iced::Vector, f32) {
+        let half = self.side / 2.0;
+        let small = PLAYER_COVER / 2.0;
+        let away = 1.0 - shown;
+        let from = iced::Point::new(
+            sidebar + PLAYER_PAD + small,
+            window.height - PAGE_GAP - PLAYER_PAD - small,
+        );
+        let to = iced::Point::new(self.pad + half, gate::TITLE_BAR_HEIGHT + self.top + half);
+        (
+            iced::Vector::new((from.x - to.x) * away, (from.y - to.y) * away),
+            1.0 - (1.0 - PLAYER_COVER / self.side) * away,
+        )
+    }
+}
+
+/// Крестик полноэкранного плеера: под ним обложка, поэтому значок сразу яркий.
+fn fullscreen_close<'a>() -> Element<'a, App> {
+    let button = button(center(icon(Icon::Close, 20.0, theme::text_primary())))
+        .width(36)
+        .height(36)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .on_press(Lib(Message::Fullscreen(false)));
+    anim::hover_fill(
+        button,
+        theme::tint(0.0),
+        theme::tint(widgets::TINT_PRESSED),
+        widgets::RADIUS_M,
+    )
+    .into()
 }
 
 /// Слой во всю ширину и высоту со стилем `style`.
@@ -3619,8 +3938,8 @@ fn sidebar_toggle<'a>(collapsed: bool) -> Element<'a, App> {
         .style(|_, status| button::Style {
             background: Some(
                 match status {
-                    button::Status::Hovered | button::Status::Pressed => theme::surface_3(),
-                    _ => theme::surface_2(),
+                    button::Status::Hovered | button::Status::Pressed => theme::surface_4(),
+                    _ => theme::base_selected(),
                 }
                 .into(),
             ),
@@ -3657,18 +3976,18 @@ fn menu_index(section: Section, stats_visible: bool) -> usize {
 /// значка и подписи меняются вместе с переездом подсветки.
 fn nav_item<'a>(section: Section, selected: bool, active: f32, compact: bool) -> Element<'a, App> {
     let make = move |hovered: bool| -> Element<'a, App> {
-        let (icon_color, text_color, font) = if hovered && !selected {
-            (
-                theme::text_primary(),
-                theme::text_primary(),
-                Style::BodyStrong,
-            )
+        let (icon_color, text_color) = if hovered && !selected {
+            (theme::text_primary(), theme::text_primary())
         } else {
             (
-                theme::mix(theme::text_secondary(), theme::accent(), active),
+                theme::mix(theme::text_secondary(), theme::accent_text(), active),
                 theme::mix(theme::text_secondary(), theme::text_primary(), active),
-                Style::BodyStrong,
             )
+        };
+        let font = if selected {
+            Style::BodyStrong
+        } else {
+            Style::BodyMedium
         };
         let glyph = icon(section.icon(), 20.0, icon_color);
         let content: Element<'a, App> = if compact {
@@ -3681,11 +4000,11 @@ fn nav_item<'a>(section: Section, selected: bool, active: f32, compact: bool) ->
         };
         button(container(content).center_y(Length::Fill))
             .width(Length::Fill)
-            .height(if compact { 44 } else { 40 })
+            .height(40)
             .padding([0, 12])
             .style(move |_, status| button::Style {
                 background: match (selected, status) {
-                    (false, button::Status::Pressed) => Some(theme::surface_3().into()),
+                    (false, button::Status::Pressed) => Some(theme::surface_2().into()),
                     _ => None,
                 },
                 border: Border::default().rounded(NAV_RADIUS),
@@ -3698,9 +4017,9 @@ fn nav_item<'a>(section: Section, selected: bool, active: f32, compact: bool) ->
         make(false)
     } else {
         anim::hover_fill(
-            hover(make(false), make(true)),
-            theme::clear(theme::surface_2()),
-            theme::surface_2(),
+            anim::swap(make(false), make(true)),
+            theme::clear(theme::base_hover()),
+            theme::base_hover(),
             NAV_RADIUS,
         )
         .into()
@@ -3743,135 +4062,49 @@ fn edit_likes(
     changed
 }
 
-/// Шапка «Мне нравится». `actions` — показывать ли кнопки, а в нём — можно ли
-/// скачивать. Раскладка зависит от настоящей ширины (с открытой панелью
-/// текста или очереди её меньше): в узком месте плитка меньше, заголовок
-/// мельче и переносится по словам, кнопки уходят на новые строки.
-fn liked_header<'a>(tracks: &'a [Track], actions: Option<bool>) -> Element<'a, App> {
-    iced::widget::responsive(move |size| liked_header_at(tracks, actions, size.width))
-        .height(Length::Shrink)
-        .into()
-}
-
-/// Уже этой ширины плитка шапки «Мне нравится» мельче.
-const LIKED_NARROW: f32 = 560.0;
-/// Плитка в узкой шапке.
-const LIKED_TILE_NARROW: f32 = 80.0;
-/// Уже этой ширины колонки с текстом заголовок мельче, а ещё уже — совсем
-/// небольшой: «Мне нравится» помещается в одну строку.
-const LIKED_HERO_MIN: f32 = 420.0;
-const LIKED_DISPLAY_MIN: f32 = 300.0;
-
-fn liked_header_at<'a>(tracks: &[Track], actions: Option<bool>, width: f32) -> Element<'a, App> {
-    // `sum` паникует при переполнении, а длительность приходит от сервера.
-    let total = tracks
-        .iter()
-        .filter_map(|track| track.duration)
-        .fold(Duration::ZERO, Duration::saturating_add);
-    let count = tracks.len();
-    let mut subtitle = format!("{count} {}", texts::tracks_word(count));
-    if count > 0 {
-        subtitle.push_str(&format!(" · {}", texts::total_duration(total)));
-    }
-    let (side, heart) = if width < LIKED_NARROW {
-        (LIKED_TILE_NARROW, 44.0)
-    } else {
-        (HEADER_COVER, 52.0)
-    };
-    let room = width - side - 28.0;
-    let hero = if room >= LIKED_HERO_MIN {
-        Style::Hero
-    } else if room >= LIKED_DISPLAY_MIN {
-        Style::Display
-    } else {
-        Style::Title
-    };
-    let narrow = width < LIKED_NARROW;
-    let tile = container(center(icon(Icon::HeartFilled, heart, theme::on_accent())))
-        .width(side)
-        .height(side)
-        .style(|_| container::Style {
-            background: Some(theme::liked_tile()),
-            border: Border::default().rounded(24),
-            shadow: widgets::cover_shadow(),
-            ..container::Style::default()
-        });
-    let mut info = column![
-        theme::line("Коллекция", Style::Body, theme::text_secondary()),
-        // Крупный заголовок переносится по словам, а не обрезается.
-        theme::label("Мне нравится", hero, theme::text_primary()),
-        theme::line(subtitle, Style::Body, theme::text_secondary()),
-    ]
-    .spacing(4)
-    .width(Length::Fill);
-    if let Some(can_download) = actions {
-        // В узком окне или рядом с панелью кнопки уходят на вторую строку, а
-        // не обрезаются.
-        let listen = widgets::action(
-            Kind::Primary,
-            Some(Icon::PlayFilled),
-            "Слушать",
-            Some(Lib(Message::PlayList(ListKey::Liked))),
-        );
-        let shuffle = Some(Lib(Message::ShuffleList(ListKey::Liked)));
-        let any = !tracks.is_empty();
-        // В узкой шапке «Перемешать» и «Скачать всё» — значки с подсказками:
-        // кнопки остаются в одну строку, и шапка не съедает высоту списка.
-        let buttons = if narrow {
-            row![
-                listen,
-                widgets::with_tooltip(
-                    widgets::icon_button(Icon::Shuffle, Size::M, false, shuffle),
-                    "Перемешать",
-                    tooltip::Position::Top,
-                ),
-                downloads::download_all_icon(&ListKey::Liked, can_download, any),
-            ]
-        } else {
-            row![
-                listen,
-                widgets::action(Kind::Secondary, Some(Icon::Shuffle), "Перемешать", shuffle),
-                downloads::download_all_action(&ListKey::Liked, can_download, any),
-            ]
-        };
-        info = info.push(Space::new().height(14)).push(
-            buttons
-                .spacing(10)
-                .align_y(Alignment::Center)
-                .wrap()
-                .vertical_spacing(10),
-        );
-    }
-    row![tile, info]
-        .spacing(28)
-        .align_y(Alignment::Center)
-        .into()
-}
-
-/// Обложка или плитка в шапке коллекции.
-const HEADER_COVER: f32 = 112.0;
-
-/// В узком списке приоритет у названия и управления треком. Заголовок
-/// и строки используют одни и те же границы, в том числе с открытой очередью.
+/// Колонки строки трека. Чем уже страница, тем их меньше: сначала уходит
+/// альбом, потом длительность; у названия и управления треком приоритет.
+/// Заголовок таблицы и строки используют одни и те же границы.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TrackLayout {
     Minimal,
-    Compact,
     NoAlbum,
     Full,
 }
 
 impl TrackLayout {
     fn for_width(width: f32) -> Self {
-        if width < 392.0 {
+        if width <= NARROW_PAGE {
             Self::Minimal
-        } else if width < 500.0 {
-            Self::Compact
-        } else if width < 690.0 {
+        } else if width <= MIDDLE_PAGE {
             Self::NoAlbum
         } else {
             Self::Full
         }
+    }
+
+    /// Ширина колонки с номером и промежуток между колонками.
+    fn index_and_gap(self) -> (f32, f32) {
+        match self {
+            Self::Minimal => (24.0, 8.0),
+            Self::NoAlbum => (32.0, 12.0),
+            Self::Full => (36.0, 12.0),
+        }
+    }
+
+    /// Поля строки.
+    fn padding(self) -> Padding {
+        Padding {
+            left: 4.0,
+            right: if self == Self::Full { 12.0 } else { 8.0 },
+            ..Padding::ZERO
+        }
+    }
+
+    /// Левый край названия от края строки: оттуда же идёт дорожка играющей.
+    fn text_left(self) -> f32 {
+        let (index, gap) = self.index_and_gap();
+        self.padding().left + index + gap + ROW_COVER + gap
     }
 }
 
@@ -3885,24 +4118,23 @@ fn columns<'a>(
     (duration, more): (Element<'a, App>, Element<'a, App>),
 ) -> Element<'a, App> {
     let layout = TrackLayout::for_width(width);
-    let mut cells = row![container(index).center(32)];
-    if layout != TrackLayout::Minimal {
-        cells = cells.push(container(cover).width(40));
-    }
-    cells = cells.push(container(title).width(Length::FillPortion(3)).clip(true));
+    let (index_width, gap) = layout.index_and_gap();
+    let mut cells = row![
+        container(index).center_x(index_width),
+        container(cover).width(ROW_COVER),
+        container(title).width(Length::FillPortion(3)).clip(true),
+    ];
     if layout == TrackLayout::Full {
         cells = cells.push(container(album).width(Length::FillPortion(2)).clip(true));
     }
-    let mut tail = row![].spacing(4).align_y(Alignment::Center);
-    if matches!(layout, TrackLayout::Full | TrackLayout::NoAlbum) {
-        tail = tail.push(container(duration).width(52).align_x(Alignment::End));
+    cells = cells
+        .push(container(more).center(32))
+        .push(container(like).center(32));
+    if layout != TrackLayout::Minimal {
+        // Часовые подкасты («1:02:05») тоже помещаются.
+        cells = cells.push(container(duration).width(48).align_x(Alignment::End));
     }
-    cells
-        .push(container(like).center(32))
-        .push(tail.push(container(more).center(32)))
-        .spacing(if layout == TrackLayout::Full { 16 } else { 6 })
-        .align_y(Alignment::Center)
-        .into()
+    cells.spacing(gap).align_y(Alignment::Center).into()
 }
 
 /// Поле поиска: где оно, подсказка и высота.
@@ -3913,8 +4145,8 @@ struct SearchField {
 }
 
 /// Поле «Поиск трека» в «Мне нравится».
-fn search_box<'a>(query: &str) -> Element<'a, App> {
-    search_field(
+fn search_box(query: &str) -> Element<'_, App> {
+    container(search_field(
         SearchField {
             id: SEARCH_ID,
             placeholder: "Поиск трека",
@@ -3924,92 +4156,51 @@ fn search_box<'a>(query: &str) -> Element<'a, App> {
         |value| Lib(Message::Search(value)),
         None,
         Lib(Message::ClearSearch),
-    )
+    ))
+    .max_width(SEARCH_WIDTH)
+    .into()
 }
 
-/// Поле поиска — «таблетка» с лупой, крестик сбрасывает запрос.
+/// Поле поиска с лупой, крестик сбрасывает запрос.
 fn search_field<'a>(
     field: SearchField,
-    query: &str,
+    query: &'a str,
     on_input: impl Fn(String) -> App + 'a,
     on_submit: Option<App>,
     on_clear: App,
 ) -> Element<'a, App> {
-    let mut input = text_input(field.placeholder, query)
-        .id(field.id)
-        .on_input(on_input)
-        .size(14)
-        .padding(0)
-        .style(|_, _| text_input::Style {
-            background: Color::TRANSPARENT.into(),
-            border: Border::default(),
-            icon: theme::text_tertiary(),
-            placeholder: theme::text_tertiary(),
-            value: theme::text_primary(),
-            selection: theme::alpha(theme::accent(), 0.35),
-        });
-    if let Some(message) = on_submit {
-        input = input.on_submit(message);
-    }
-    let glyph: Element<'a, App> = icon(Icon::Search, 18.0, theme::text_tertiary()).into();
-    let mut row = row![glyph, input].spacing(12).align_y(Alignment::Center);
-    let right = if query.is_empty() {
-        16.0
-    } else {
-        row = row.push(widgets::icon_button(
-            Icon::Close,
-            Size::S,
-            false,
-            Some(on_clear),
-        ));
-        6.0
-    };
-    container(row)
-        .width(Length::Fill)
-        .height(field.height)
-        .center_y(field.height)
-        .padding(Padding {
-            top: 0.0,
-            right,
-            bottom: 0.0,
-            left: 16.0,
-        })
-        .style(|_| container::Style {
-            border: Border {
-                color: theme::outline(),
-                width: 1.0,
-                radius: 16.0.into(),
-            },
-            ..container::Style::default()
-        })
-        .into()
+    controls::input_field(
+        controls::Field {
+            id: Some(field.id),
+            placeholder: field.placeholder,
+            value: query,
+            icon: Some(Icon::Search),
+            width: Length::Fill,
+        },
+        field.height,
+        on_input,
+        on_submit,
+        Some(on_clear),
+    )
 }
 
 fn list_header<'a>(width: f32) -> Element<'a, App> {
     let caption = |text: &'a str| theme::line(text, Style::Caption, theme::text_tertiary());
-    column![
-        container(columns(
-            width,
-            caption("#").into(),
+    container(columns(
+        width,
+        caption("#").into(),
+        Space::new().into(),
+        caption("Название").into(),
+        caption("Альбом").into(),
+        Space::new().into(),
+        (
+            icon(Icon::Clock, 16.0, theme::text_tertiary()).into(),
             Space::new().into(),
-            caption("НАЗВАНИЕ").into(),
-            caption("АЛЬБОМ").into(),
-            Space::new().into(),
-            (
-                icon(Icon::Clock, 16.0, theme::text_tertiary()).into(),
-                Space::new().into()
-            ),
-        ))
-        .height(36)
-        .center_y(36)
-        .padding(Padding {
-            top: 0.0,
-            right: 16.0,
-            bottom: 0.0,
-            left: 8.0,
-        }),
-        widgets::divider(),
-    ]
+        ),
+    ))
+    .height(browse::LIST_HEADER)
+    .center_y(browse::LIST_HEADER)
+    .padding(TrackLayout::for_width(width).padding())
     .into()
 }
 
@@ -4023,51 +4214,46 @@ fn play_cell<'a>(name: Icon, color: Color, message: Message) -> Element<'a, App>
         .into()
 }
 
-/// Ползунок перемотки или громкости: дорожка 4, ручка 12 при наведении.
-/// `hover` — доля наведения (ручка и акцентная заливка проявляются плавно),
-/// `on_release` — когда ползунок отпустили.
-fn bar<'a>(
-    range: std::ops::RangeInclusive<f32>,
-    value: f32,
-    enabled: bool,
-    hover: f32,
-    on_change: impl Fn(f32) -> App + 'a,
-    on_release: Option<App>,
+/// Дорожка перемотки на месте `position` из `total` секунд (`None` —
+/// перематывать некуда). Рисует её [`rail`], а нажатия ловит невидимый
+/// ползунок поверх.
+fn seek_bar<'a>(
+    position: f32,
+    total: Option<f32>,
+    touch: rail::Touch,
+    track: Color,
 ) -> Element<'a, App> {
-    let mut slider = slider(range, value, on_change);
-    if let Some(message) = on_release {
-        slider = slider.on_release(message);
-    }
-    slider
+    let end = total.unwrap_or(0.0).max(1.0);
+    let at = position.min(end);
+    let line = rail::seek(
+        at / end,
+        SEEK_HEIGHT,
+        touch,
+        total.is_some(),
+        track,
+        clock(at),
+    );
+    let hidden = slider(0.0..=end, at, |value| Lib(Message::SeekDrag(value)))
+        .on_release(Lib(Message::SeekCommit))
         .step(0.01_f32)
-        .height(16)
-        .style(move |_, status| {
-            let engaged = match (enabled, status) {
-                (false, _) => 0.0,
-                (true, slider::Status::Dragged) => 1.0,
-                (true, _) => hover,
-            };
-            let filled = if enabled {
-                theme::mix(theme::text_secondary(), theme::accent(), engaged)
-            } else {
-                theme::surface_4()
-            };
-            slider::Style {
-                rail: slider::Rail {
-                    backgrounds: (filled.into(), theme::surface_4().into()),
-                    width: 4.0,
-                    border: Border::default().rounded(2),
-                },
-                handle: slider::Handle {
-                    shape: slider::HandleShape::Circle {
-                        radius: 6.0 * engaged,
-                    },
-                    background: theme::text_primary().into(),
-                    border_width: 0.0,
-                    border_color: Color::TRANSPARENT,
-                },
-            }
-        })
+        .height(SEEK_HEIGHT)
+        .style(|_, _| slider::Style {
+            rail: slider::Rail {
+                backgrounds: (Color::TRANSPARENT.into(), Color::TRANSPARENT.into()),
+                width: 0.0,
+                border: Border::default(),
+            },
+            handle: slider::Handle {
+                // Ручка без ширины: точка ровно под курсором.
+                shape: slider::HandleShape::Circle { radius: 0.0 },
+                background: Color::TRANSPARENT.into(),
+                border_width: 0.0,
+                border_color: Color::TRANSPARENT,
+            },
+        });
+    mouse_area(iced::widget::stack![line, hidden])
+        .on_enter(Lib(Message::SeekHover(true)))
+        .on_exit(Lib(Message::SeekHover(false)))
         .into()
 }
 
@@ -4095,17 +4281,19 @@ fn quality_badge<'a>(info: StreamInfo, full: bool) -> Element<'a, App> {
         Style::CaptionStrong,
         theme::text_secondary(),
     ))
-    .padding([3, 8])
+    .padding([1, 6])
     .style(|_, status| button::Style {
         background: match status {
-            button::Status::Hovered | button::Status::Pressed => Some(theme::surface_3().into()),
+            button::Status::Hovered | button::Status::Pressed => {
+                Some(theme::tint(widgets::TINT_HOVER).into())
+            }
             _ => None,
         },
         text_color: theme::text_secondary(),
         border: Border::default()
-            .rounded(widgets::RADIUS_S)
+            .rounded(5)
             .width(1)
-            .color(theme::border()),
+            .color(theme::alpha(theme::surface_4(), theme::ink())),
         ..button::Style::default()
     })
     .on_press(Lib(Message::ToggleSoundPanel));
@@ -4189,8 +4377,9 @@ fn state_block<'a>(
     .into()
 }
 
-/// Скелетон шапки и строк, мерцает (прозрачность 0.5 → 1 → 0.5).
-fn skeleton<'a>(turn: f32) -> Element<'a, App> {
+/// Скелетон шапки и строк страницы шириной `width`, мерцает (прозрачность
+/// 0.5 → 1 → 0.5).
+fn skeleton<'a>(head: browse::Head, width: f32, turn: f32) -> Element<'a, App> {
     let alpha = 0.75 + 0.25 * (turn * std::f32::consts::TAU).cos();
     let shade = Color {
         a: alpha,
@@ -4199,19 +4388,20 @@ fn skeleton<'a>(turn: f32) -> Element<'a, App> {
     let bar =
         move |width: f32, height: f32| widgets::block(width, height, shade, widgets::RADIUS_S);
     let header = row![
-        widgets::block(88, 88, shade, 14.0),
-        column![bar(80.0, 12.0), bar(280.0, 24.0), bar(160.0, 12.0)].spacing(10),
+        widgets::block(head.cover, head.cover, shade, 12.0),
+        column![bar(80.0, 12.0), bar(260.0, 32.0), bar(160.0, 12.0)].spacing(12),
     ]
-    .spacing(20)
-    .align_y(Alignment::Center);
+    .spacing(28)
+    .height(head.height)
+    .align_y(Alignment::End);
     let mut rows = column![].spacing(0);
     for row_index in 0..12 {
         let long = row_index % 3 != 1;
         rows = rows.push(
             container(columns(
-                f32::INFINITY,
+                width,
                 bar(16.0, 10.0),
-                bar(40.0, 40.0),
+                widgets::block(ROW_COVER, ROW_COVER, shade, widgets::RADIUS_S),
                 column![
                     bar(if long { 260.0 } else { 180.0 }, 12.0),
                     bar(if long { 140.0 } else { 110.0 }, 10.0)
@@ -4224,28 +4414,16 @@ fn skeleton<'a>(turn: f32) -> Element<'a, App> {
             ))
             .height(ROW)
             .center_y(ROW)
-            .padding(Padding {
-                top: 0.0,
-                right: 16.0,
-                bottom: 0.0,
-                left: 8.0,
-            }),
+            .padding(TrackLayout::for_width(width).padding()),
         );
     }
-    column![
+    container(column![
         header,
-        Space::new().height(20),
-        list_header(f32::INFINITY),
-        Space::new().height(LIST_TOP),
+        Space::new().height(browse::HEADER_GAP),
+        list_header(width),
         rows
-    ]
-    .spacing(0)
-    .padding(Padding {
-        top: 28.0,
-        right: 32.0,
-        bottom: 0.0,
-        left: 32.0,
-    })
+    ])
+    .padding([0.0, page_side(width)])
     .into()
 }
 
@@ -4552,7 +4730,8 @@ mod tests {
         let tight = split(bar, true);
         assert!(tight.tight);
         assert_eq!(tight.controls, CONTROLS_TIGHT);
-        assert_eq!(tight.extras, VOLUME_ICON_SIDE);
+        assert!(tight.extras >= VOLUME_ICON_SIDE);
+        assert_eq!(fit_rank(&extras_fit(tight.extras, false, mp3())), 0);
         let title = bar - PLAYER_CHROME - tight.controls - tight.extras;
         let before = (bar - PLAYER_CHROME - CONTROLS_COMPACT) * 0.6;
         assert!(title > before + 50.0, "{title} vs {before}");
@@ -4564,6 +4743,56 @@ mod tests {
         // Совсем тесно: ширины не отрицательные и не больше свободного.
         let tiny = split(200.0, true);
         assert!(tiny.extras >= 0.0 && tiny.extras <= 200.0);
+    }
+
+    #[test]
+    fn spectrum_spreads_from_the_play_button() {
+        // Широкий плеер симметричен: кнопка посередине острова.
+        let bar = 1280.0 - SIDEBAR;
+        let wide = split(bar, false).play(bar, false);
+        assert!((wide - 0.5).abs() < 0.005, "{wide}");
+        // В узком и тесном названию места больше, чем кнопкам справа: кнопка
+        // правее середины, но не у края.
+        for bar in [960.0 - SIDEBAR, 1280.0 / 1.75 - SIDEBAR] {
+            let share = split(bar, true).play(bar, true);
+            assert!(share > 0.5 && share < 0.8, "{bar}: {share}");
+        }
+        // Ширины ещё нет: доля остаётся долей.
+        assert!((0.0..=1.0).contains(&split(0.0, true).play(0.0, true)));
+    }
+
+    #[test]
+    fn fullscreen_cover_flies_from_the_player() {
+        let window = iced::Size::new(1280.0, 800.0);
+        let stage = Stage::at(window);
+        assert_eq!(stage.side, 470.0);
+        // Открыт: обложка на своём месте.
+        let (offset, scale) = stage.flight(window, SIDEBAR, 1.0);
+        assert_eq!((offset, scale), (iced::Vector::ZERO, 1.0));
+        // Закрыт: совпадает с обложкой в плеере и местом, и размером.
+        let (offset, scale) = stage.flight(window, SIDEBAR, 0.0);
+        let half = stage.side / 2.0;
+        let x = stage.pad + half + offset.x;
+        let y = gate::TITLE_BAR_HEIGHT + stage.top + half + offset.y;
+        let small = PLAYER_COVER / 2.0;
+        assert!((x - (SIDEBAR + PLAYER_PAD + small)).abs() < 0.01, "{x}");
+        assert!((y - (800.0 - PAGE_GAP - PLAYER_PAD - small)).abs() < 0.01);
+        assert!((scale * stage.side - PLAYER_COVER).abs() < 0.01);
+    }
+
+    #[test]
+    fn fullscreen_cover_fits_above_the_player() {
+        for (width, height) in [(960.0, 600.0), (1280.0, 800.0), (2560.0, 1400.0)] {
+            let stage = Stage::at(iced::Size::new(width, height));
+            let (_, title, _) = stage.title.metrics();
+            let (_, artist, _) = Style::Subhead.metrics();
+            let bottom = stage.top + stage.side + stage.under_cover + title + artist;
+            let room = height - gate::TITLE_BAR_HEIGHT - PLAYER_HEIGHT;
+            assert!(bottom <= room, "{width}x{height}: {bottom} > {room}");
+            // Тексту песни остаётся не меньше, чем обложке.
+            let lyrics = width - 2.0 * stage.pad - stage.gap - stage.side;
+            assert!(lyrics >= stage.side, "{width}x{height}: {lyrics}");
+        }
     }
 
     #[test]

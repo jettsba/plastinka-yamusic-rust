@@ -1096,12 +1096,12 @@ impl Library {
         ]
         .align_y(Alignment::Center);
         let content = anim::motion(column![header, self.together_body()].spacing(12))
-            .reveal(theme::surface_2(), frame.content);
+            .reveal(theme::popover(), frame.content);
         let card = container(content)
             .width(Length::Fill)
             .max_width(PANEL_WIDTH)
             .padding(20)
-            .style(move |_| widgets::popover_card(frame.shell, 16.0));
+            .style(move |_| widgets::popover_card(frame.shell, widgets::RADIUS_XL));
         let hidden = 1.0 - frame.motion;
         let card = anim::motion(iced::widget::opaque(card))
             .offset(0.0, 12.0 * hidden)
@@ -1113,7 +1113,7 @@ impl Library {
             .align_y(Alignment::End)
             .padding(Padding {
                 right: SOUND_PANEL_MARGIN,
-                bottom: PLAYER_HEIGHT + 1.0 + SOUND_PANEL_MARGIN,
+                bottom: PLAYER_HEIGHT + SOUND_PANEL_MARGIN,
                 left: SOUND_PANEL_MARGIN,
                 top: SOUND_PANEL_MARGIN,
             });
@@ -1224,10 +1224,9 @@ impl Library {
                 theme::line(
                     format!("{}{paired}", os_title(&device.os)),
                     Style::Secondary,
-                    theme::text_tertiary()
+                    theme::text_secondary()
                 ),
             ]
-            .spacing(2)
             .width(Length::Fill);
             list = list.push(
                 row![
@@ -1304,16 +1303,7 @@ impl Library {
         let card = container(iced::widget::stack![body, close])
             .width(460)
             .padding(24)
-            .style(|_| container::Style {
-                background: Some(theme::surface_2().into()),
-                border: iced::Border {
-                    color: theme::outline(),
-                    width: 1.0,
-                    radius: widgets::RADIUS_XL.into(),
-                },
-                shadow: widgets::popover_shadow(),
-                ..container::Style::default()
-            });
+            .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
         let scrim = container(iced::widget::opaque(card))
             .center(Length::Fill)
             .style(|_| container::Style {
@@ -1404,12 +1394,20 @@ impl Library {
             paired = paired.push(
                 row![
                     column![
-                        theme::line(device.name.clone(), Style::Body, theme::text_primary()),
-                        theme::line(os_title(&device.os), Style::Caption, theme::text_tertiary()),
+                        theme::line(
+                            device.name.clone(),
+                            Style::BodyMedium,
+                            theme::text_primary()
+                        ),
+                        theme::line(
+                            os_title(&device.os),
+                            Style::Secondary,
+                            theme::text_secondary()
+                        ),
                     ]
                     .width(Length::Fill),
                     widgets::action(
-                        Kind::Secondary,
+                        Kind::OnCard,
                         None,
                         "Забыть",
                         Some(Lib(Message::Together(Msg::Forget(device.id.clone())))),
@@ -1428,11 +1426,13 @@ impl Library {
                     Style::BodyStrong,
                     theme::text_primary()
                 ),
-                theme::label(paired_hint, Style::Secondary, theme::text_tertiary()),
-                paired,
+                theme::label(paired_hint, Style::Secondary, theme::text_secondary()),
             ]
-            .spacing(6)
-            .padding([16, 0])
+            .spacing(2)
+            .push(
+                (!together.paired.is_empty())
+                    .then(|| container(paired).padding(Padding::default().top(10))),
+            )
             .into(),
         ));
 
@@ -1456,11 +1456,15 @@ impl Library {
                     Style::BodyStrong,
                     theme::text_primary()
                 ),
-                theme::label(address_hint, Style::Secondary, theme::text_tertiary()),
-                theme::label(addresses, Style::Body, theme::text_primary()),
+                theme::label(address_hint, Style::Secondary, theme::text_secondary()),
+                container(theme::label(
+                    addresses,
+                    Style::BodyMedium,
+                    theme::text_primary()
+                ))
+                .padding(Padding::default().top(8)),
             ]
-            .spacing(6)
-            .padding([16, 0])
+            .spacing(2)
             .into(),
         ));
         let mut connect = column![
@@ -1494,8 +1498,7 @@ impl Library {
             .spacing(12)
             .align_y(Alignment::Center),
         ]
-        .spacing(6)
-        .padding([16, 0]);
+        .spacing(10);
         if let Some(error) = &together.address_error {
             connect = connect.push(theme::label(
                 error.clone(),
@@ -1518,13 +1521,7 @@ impl Library {
             "Брандмауэр",
             firewall.clone(),
             "windows firewall разрешение сеть",
-            container(theme::label(
-                firewall,
-                Style::Secondary,
-                theme::text_tertiary(),
-            ))
-            .padding([16, 0])
-            .into(),
+            theme::label(firewall, Style::Secondary, theme::text_secondary()).into(),
         ));
         entries
     }

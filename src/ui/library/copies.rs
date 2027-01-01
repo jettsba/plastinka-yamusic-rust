@@ -160,7 +160,7 @@ pub(super) fn tag<'a>(link: Link<'_>) -> Option<Element<'a, App>> {
                 None => "Оригинал недоступен — играет тот же трек из другого релиза".to_owned(),
             };
             Some(widgets::with_tooltip(
-                plugins::tag("Копия", theme::accent()),
+                plugins::tag("Копия", theme::accent_text()),
                 tip,
                 tooltip::Position::Top,
             ))

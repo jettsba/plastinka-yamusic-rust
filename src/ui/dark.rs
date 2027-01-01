@@ -6,6 +6,8 @@
 //! другие) читаются и при сборке вида, и позже, в замыканиях стилей, которые
 //! вызываются при отрисовке. Поэтому [`scope`] включает тёмный тон на всё
 //! время работы поддерева: при его раскладке, событиях и рисовании.
+//!
+//! Тем же способом [`faded`] делает поддерево бледнее (см. [`theme::Ink`]).
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer;
@@ -23,18 +25,50 @@ where
 {
     // Тема iced для встроенных стилей виджетов (поля ввода, подсказки).
     let theme = theme::dark_scope(theme::theme);
-    Element::new(Dark {
+    Element::new(Scope {
         content: content.into(),
-        theme,
+        mode: Mode::Dark(theme),
     })
 }
 
-struct Dark<'a, Message> {
-    content: Element<'a, Message>,
-    theme: Theme,
+/// `content` бледнее обычного: `ink` — доля непрозрачности. Собирать его нужно
+/// тоже под [`theme::Ink`].
+pub fn faded<'a, Message>(
+    content: impl Into<Element<'a, Message>>,
+    ink: f32,
+) -> Element<'a, Message>
+where
+    Message: 'a,
+{
+    Element::new(Scope {
+        content: content.into(),
+        mode: Mode::Faded(ink),
+    })
 }
 
-impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
+enum Mode {
+    Dark(Theme),
+    Faded(f32),
+}
+
+impl Mode {
+    fn run<R>(&self, work: impl FnOnce() -> R) -> R {
+        match self {
+            Self::Dark(_) => theme::dark_scope(work),
+            Self::Faded(ink) => {
+                let _ink = theme::Ink::enter(*ink);
+                work()
+            }
+        }
+    }
+}
+
+struct Scope<'a, Message> {
+    content: Element<'a, Message>,
+    mode: Mode,
+}
+
+impl<Message> Widget<Message, Theme, iced::Renderer> for Scope<'_, Message> {
     fn tag(&self) -> tree::Tag {
         self.content.as_widget().tag()
     }
@@ -65,7 +99,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        theme::dark_scope(|| self.content.as_widget_mut().layout(tree, renderer, limits))
+        self.mode
+            .run(|| self.content.as_widget_mut().layout(tree, renderer, limits))
     }
 
     fn update(
@@ -79,7 +114,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        theme::dark_scope(|| {
+        self.mode.run(|| {
             self.content.as_widget_mut().update(
                 tree, event, layout, cursor, renderer, clipboard, shell, viewport,
             );
@@ -90,22 +125,20 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
         &self,
         tree: &Tree,
         renderer: &mut iced::Renderer,
-        _theme: &Theme,
+        theme: &Theme,
         style: &renderer::Style,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        theme::dark_scope(|| {
-            self.content.as_widget().draw(
-                tree,
-                renderer,
-                &self.theme,
-                style,
-                layout,
-                cursor,
-                viewport,
-            );
+        let theme = match &self.mode {
+            Mode::Dark(theme) => theme,
+            Mode::Faded(_) => theme,
+        };
+        self.mode.run(|| {
+            self.content
+                .as_widget()
+                .draw(tree, renderer, theme, style, layout, cursor, viewport);
         });
     }
 
@@ -117,7 +150,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
         viewport: &Rectangle,
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        theme::dark_scope(|| {
+        self.mode.run(|| {
             self.content
                 .as_widget()
                 .mouse_interaction(tree, layout, cursor, viewport, renderer)
@@ -131,7 +164,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Dark<'_, Message> {
         renderer: &iced::Renderer,
         operation: &mut dyn widget::Operation,
     ) {
-        theme::dark_scope(|| {
+        self.mode.run(|| {
             self.content
                 .as_widget_mut()
                 .operate(tree, layout, renderer, operation);

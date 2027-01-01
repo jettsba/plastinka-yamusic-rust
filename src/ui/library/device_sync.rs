@@ -24,11 +24,11 @@ use iced::time::Instant;
 use iced::widget::{column, container, row};
 use iced::{Alignment, Element, Length, Task};
 
-use super::plugins::sub_row;
 use super::{App, Effect, Lib, Library, Message};
 use crate::datasync::{DataSync, DeviceInfo, SyncError, SyncReport, SyncState};
 use crate::plugins::listen_time::{format_long, today_local};
 use crate::storage;
+use crate::ui::settings::controls::sub_row;
 use crate::ui::theme::{self, Style};
 use crate::ui::widgets::{self, Kind};
 
@@ -422,7 +422,7 @@ impl Library {
             (text, !busy)
         };
         let control = widgets::action(
-            Kind::Secondary,
+            Kind::OnCard,
             None,
             "Синхронизировать",
             button.then_some(Lib(Message::DeviceSync(Msg::Sync))),
@@ -460,9 +460,9 @@ impl Library {
             column![
                 theme::line("Устройства", Style::Title, theme::text_primary()),
                 container(rows)
-                    .padding(16)
+                    .padding([14, 16])
                     .width(Length::Fill)
-                    .style(super::listen::card_style),
+                    .style(widgets::card_style),
             ]
             .spacing(12)
             .into(),

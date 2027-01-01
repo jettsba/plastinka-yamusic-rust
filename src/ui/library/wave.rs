@@ -46,8 +46,14 @@ const MAX_EMPTY: u8 = 2;
 /// Сколько неотправленных событий храним (при долгом обрыве связи).
 const FEEDBACK_LIMIT: usize = 100;
 /// Обложка играющего трека: сторона в просторном окне и скругление.
-const COVER: f32 = 280.0;
-const COVER_RADIUS: f32 = 28.0;
+const COVER: f32 = 304.0;
+const COVER_RADIUS: f32 = widgets::RADIUS_L;
+/// Доля высоты страницы под обложку и место под остальное: ряд с источником,
+/// название, кнопки и подпись «Далее».
+const COVER_SHARE: f32 = 0.43;
+const AROUND_COVER: f32 = 230.0;
+/// Насколько обложка меньше на паузе.
+const COVER_REST: f32 = 0.06;
 /// Подпись выхода из «Моей волны по треку».
 const PLAIN_WAVE: &str = "Вернуть обычную волну";
 /// Ширина названия, исполнителя и подписи «Далее».
@@ -87,10 +93,15 @@ impl Flow {
 /// При малой высоте сначала уменьшается обложка, чтобы управление
 /// оставалось под названием и не уходило за край.
 fn cover_side(size: iced::Size) -> f32 {
-    let controls = if size.height < 480.0 { 256.0 } else { 304.0 };
-    (size.height - controls)
+    (size.height * COVER_SHARE)
+        .min(size.height - AROUND_COVER)
         .min(size.width - 40.0)
         .clamp(72.0, COVER)
+}
+
+/// Отступ между частями экрана волны: доля высоты страницы в своих пределах.
+fn breath(height: f32, share: f32, from: f32, to: f32) -> f32 {
+    (height * share).clamp(from, to)
 }
 
 /// Сообщения волны.
@@ -1359,18 +1370,13 @@ impl Library {
         if playing {
             layers = layers.push(
                 container(widgets::with_tooltip(
-                    widgets::icon_button(
-                        Icon::Expand,
-                        Size::M,
-                        false,
-                        Some(Lib(Message::Fullscreen(true))),
-                    ),
+                    on_backdrop(Icon::Expand, 20.0, Lib(Message::Fullscreen(true))),
                     "Полноэкранный плеер",
                     iced::widget::tooltip::Position::Left,
                 ))
                 .width(Length::Fill)
                 .align_x(Alignment::End)
-                .padding(16),
+                .padding(HEAD_INSET),
             );
         }
         layers.into()
@@ -1398,16 +1404,17 @@ impl Library {
             )
             .into()
         };
-        let play = button(center(icon(Icon::PlayFilled, 40.0, theme::on_accent())))
+        let (fill, caption) = theme::fill_of(accent);
+        let play = button(center(icon(Icon::PlayFilled, 40.0, caption)))
             .width(96)
             .height(96)
             .padding(0)
             .style(move |_, status| button::Style {
                 background: Some(
                     match status {
-                        button::Status::Hovered => theme::mix(accent, Color::WHITE, 0.16),
-                        button::Status::Pressed => theme::mix(accent, Color::BLACK, 0.16),
-                        _ => accent,
+                        button::Status::Hovered => theme::mix(fill, Color::WHITE, 0.1),
+                        button::Status::Pressed => theme::mix(fill, Color::BLACK, 0.14),
+                        _ => fill,
                     }
                     .into(),
                 ),
@@ -1453,8 +1460,8 @@ impl Library {
         size: iced::Size,
     ) -> Element<'a, App> {
         let side = cover_side(size);
-        let radius = COVER_RADIUS * side / COVER;
-        let narrow = size.width < 390.0;
+        let radius = COVER_RADIUS;
+        let narrow = size.width <= super::NARROW_PAGE;
         let text_width = (size.width - 40.0).clamp(1.0, TEXT_WIDTH + 160.0);
         let Some(queue) = &self.queue else {
             return Space::new().into();
@@ -1471,7 +1478,6 @@ impl Library {
                 self.wave.seed.is_some(),
             );
         }
-        let accent = self.wave_color(now);
         // Обложка: сначала маленькая, большая проявляется поверх неё.
         let base = crossfade_cover(
             covers,
@@ -1492,12 +1498,12 @@ impl Library {
         };
         // Щелчок по обложке открывает полноэкранный плеер; при наведении
         // проступает значок «развернуть», как в плеере снизу.
-        let glyph: Element<'a, App> = icon(Icon::Expand, 24.0, theme::text_primary()).into();
+        let glyph: Element<'a, App> = icon(Icon::Expand, 24.0, Color::WHITE).into();
         let badge = container(center(glyph))
             .width(side)
             .height(side)
             .style(move |_| container::Style {
-                background: Some(theme::alpha(theme::bg(), 0.5).into()),
+                background: Some(theme::alpha(Color::BLACK, 0.5).into()),
                 border: Border::default().rounded(radius),
                 ..container::Style::default()
             });
@@ -1514,18 +1520,26 @@ impl Library {
             shadow: widgets::cover_shadow(),
             ..container::Style::default()
         });
+        // На паузе обложка чуть отходит назад.
+        let rest = 1.0 - anim::progress(&self.motion.playing, now);
+        let art = anim::motion(art).scale(1.0 - COVER_REST * rest);
 
-        let mut tags = row![].spacing(6).align_y(Alignment::Center);
-        if self.ai_track(original) {
-            tags = tags.push(plugins::tag("ИИ", theme::error()));
-        }
-        if self.replaced(original) {
-            tags = tags.push(plugins::tag("Замена", theme::accent()));
-        }
+        // Метки трека: без них строки под исполнителем нет вовсе.
+        let (ai, replaced) = (self.ai_track(original), self.replaced(original));
+        let tags = (ai || replaced).then(|| {
+            container(
+                row![]
+                    .push(ai.then(|| plugins::tag("ИИ", theme::error())))
+                    .push(replaced.then(|| plugins::tag("Замена", theme::accent_text())))
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+            )
+            .padding([4, 0])
+        });
         let artists: Element<'a, App> = if track.artists.iter().any(|artist| artist.id.is_some()) {
             container(browse::artist_links(
                 &track.artists,
-                Style::Headline,
+                Style::Subhead,
                 theme::text_secondary(),
             ))
             .width(text_width)
@@ -1536,7 +1550,7 @@ impl Library {
             container(
                 marquee(
                     track.artists_text(),
-                    Style::Headline,
+                    Style::Subhead,
                     theme::text_secondary(),
                 )
                 .centered(),
@@ -1545,102 +1559,80 @@ impl Library {
             .into()
         };
         let liked = self.liked.contains(&original.id);
-        let playing = self.player.playing;
         // Порядок, как в плеере снизу: «Не нравится», назад, пауза, вперёд,
         // повтор, «Нравится»; вне волны ещё и перемешивание.
-        let button_size = if narrow { Size::S } else { Size::M };
-        let dislike: Element<'a, App> = if foreign {
+        let side_of_button = if narrow { 38.0 } else { 44.0 };
+        let control = |name: Icon, active: bool, on_press: Option<App>| {
+            widgets::icon_button_sized(name, side_of_button, 20.0, active, on_press)
+        };
+        let mut buttons = row![]
+            .spacing(if narrow { 2 } else { 10 })
+            .align_y(Alignment::Center);
+        buttons = if foreign {
             // Как в плеере снизу вне волны: «Не нравится» не работает.
-            widgets::icon_button(Icon::Dislike, button_size, false, None)
+            buttons
+                .push(control(Icon::Dislike, false, None))
+                .push(control(
+                    Icon::Shuffle,
+                    self.player.shuffle,
+                    Some(Lib(Message::ToggleShuffle)),
+                ))
         } else {
-            widgets::with_tooltip(
-                widgets::icon_button(
-                    Icon::Dislike,
-                    button_size,
-                    false,
-                    Some(Lib(Message::Wave(Msg::Dislike))),
-                ),
+            buttons.push(widgets::with_tooltip(
+                control(Icon::Dislike, false, Some(Lib(Message::Wave(Msg::Dislike)))),
                 "Не нравится: пропустить трек",
                 iced::widget::tooltip::Position::Top,
-            )
+            ))
         };
-        let shuffle = if foreign {
-            widgets::icon_button(
-                Icon::Shuffle,
-                button_size,
-                self.player.shuffle,
-                Some(Lib(Message::ToggleShuffle)),
-            )
+        let repeat_one = if foreign {
+            self.repeat_one()
         } else {
-            Space::new().width(0).into()
+            self.wave.repeat_one
         };
-        let (repeat_icon, repeat_on) = if foreign {
-            (
-                if self.repeat_one() {
-                    Icon::RepeatOne
-                } else {
-                    Icon::Repeat
-                },
-                self.player.repeat != super::Repeat::Off,
-            )
+        let repeat_on = if foreign {
+            self.player.repeat != super::Repeat::Off
         } else {
-            (
-                if self.wave.repeat_one {
-                    Icon::RepeatOne
-                } else {
-                    Icon::Repeat
-                },
-                self.wave.repeat_one,
-            )
+            repeat_one
         };
-        let play = button(center(icon(
-            if playing {
-                Icon::PauseFilled
-            } else {
-                Icon::PlayFilled
-            },
-            19.0,
-            theme::bg(),
-        )))
-        .width(44)
-        .height(44)
-        .padding(0)
-        .style(|_, _| button::Style::default())
-        .on_press(Lib(Message::TogglePlay));
+        let repeat_icon = if repeat_one {
+            Icon::RepeatOne
+        } else {
+            Icon::Repeat
+        };
+        // Play здесь без заливки: цвет волны уже вокруг, второе яркое пятно
+        // спорило бы с обложкой.
+        let play = button(center(self.play_glyph(26.0, theme::accent_text(), now)))
+            .width(48)
+            .height(48)
+            .padding(0)
+            .style(|_, status| button::Style {
+                background: match status {
+                    button::Status::Pressed => Some(theme::tint(widgets::TINT_PRESSED).into()),
+                    _ => None,
+                },
+                border: Border::default().rounded(widgets::ROUND),
+                ..button::Style::default()
+            })
+            .on_press(Lib(Message::TogglePlay));
         let play = anim::hover_fill(
             play,
-            theme::text_primary(),
-            theme::mix(theme::text_primary(), accent, 0.22),
+            theme::tint(0.0),
+            theme::tint(widgets::TINT_HOVER),
             widgets::ROUND,
         );
         let squeeze = (std::f32::consts::PI * anim::progress(&self.motion.pulse, now)).sin();
         let play = anim::motion(play).scale(1.0 - 0.1 * squeeze);
-        let separator = || widgets::block(1, 18, theme::alpha(theme::text_primary(), 0.14), 1.0);
-        let buttons = row![
-            dislike,
-            separator(),
-            shuffle,
-            widgets::icon_button(
+        let buttons = buttons.extend([
+            control(
                 Icon::PreviousFilled,
-                button_size,
                 false,
                 // В волне назад можно, только если в ней уже что-то играло.
                 (foreign || queue.current > 0).then_some(Lib(Message::Previous)),
             ),
-            play,
-            widgets::icon_button(
-                Icon::NextFilled,
-                button_size,
-                false,
-                Some(Lib(Message::Next)),
-            ),
+            play.into(),
+            control(Icon::NextFilled, false, Some(Lib(Message::Next))),
             widgets::with_tooltip(
-                widgets::icon_button(
-                    repeat_icon,
-                    button_size,
-                    repeat_on,
-                    Some(Lib(Message::CycleRepeat)),
-                ),
+                control(repeat_icon, repeat_on, Some(Lib(Message::CycleRepeat))),
                 if foreign {
                     "Повтор"
                 } else {
@@ -1648,37 +1640,25 @@ impl Library {
                 },
                 iced::widget::tooltip::Position::Top,
             ),
-            separator(),
-            widgets::icon_button(
+            control(
                 if liked {
                     Icon::HeartFilled
                 } else {
                     Icon::Heart
                 },
-                button_size,
                 liked,
                 Some(Lib(Message::ToggleLike(original.clone()))),
             ),
-        ]
-        .spacing(if narrow { 2 } else { 6 })
-        .align_y(Alignment::Center);
-        let buttons = container(buttons)
-            .padding([7, if narrow { 6 } else { 12 }])
-            .style(|_| container::Style {
-                background: Some(theme::alpha(theme::bg(), 0.72).into()),
-                border: Border::default()
-                    .rounded(widgets::ROUND)
-                    .width(1)
-                    .color(theme::alpha(theme::text_primary(), 0.12)),
-                shadow: widgets::cover_shadow(),
-                ..container::Style::default()
-            });
+        ]);
 
-        let next: Element<'a, App> = if foreign {
-            Space::new().height(18).into()
-        } else if self.wave.waiting {
-            widgets::waiting("Загружаем волну…".to_owned(), turn)
-        } else {
+        // Внизу одной строкой: качество потока и что дальше.
+        let mut foot = row![].spacing(10).align_y(Alignment::Center);
+        if let Some(info) = self.player.stream {
+            foot = foot.push(quality_badge(info, true));
+        }
+        if !foreign && self.wave.waiting {
+            foot = foot.push(widgets::waiting("Загружаем волну…".to_owned(), turn));
+        } else if !foreign {
             let text = match queue.tracks.get(queue.current + 1) {
                 Some(next) => {
                     let next = self.shown(next);
@@ -1687,24 +1667,22 @@ impl Library {
                 None if self.wave.blocked => "Далее: пока неизвестно".to_owned(),
                 None => "Далее: загружаем…".to_owned(),
             };
-            container(theme::line(text, Style::Secondary, theme::text_tertiary()))
-                .width(text_width)
-                .align_x(Alignment::Center)
-                .clip(true)
-                .into()
-        };
-        let quality: Element<'a, App> = match self.player.stream {
-            Some(info) => quality_badge(info, true),
-            None => Space::new().height(24).into(),
-        };
+            foot = foot.push(theme::line(text, Style::Secondary, theme::text_secondary()));
+        }
+        let foot = container(foot)
+            .height(20)
+            .center_y(20)
+            .max_width(text_width);
         // Длинное название прокручивается, как в плеере снизу.
         let title = container(
             marquee(
                 track.display_title(),
-                if size.height < 540.0 || narrow {
+                if narrow {
                     Style::Title
-                } else {
+                } else if size.height < 600.0 {
                     Style::Display
+                } else {
+                    Style::Hero
                 },
                 theme::text_primary(),
             )
@@ -1725,39 +1703,40 @@ impl Library {
         } else {
             None
         };
+        // Справа в том же ряду кнопка полного экрана: длинное название
+        // источника до неё не доходит.
+        let room = (size.width - 2.0 * (HEAD_INSET + 48.0) - 42.0 - PILL_CHROME).clamp(40.0, 360.0);
+        // Таблетка открывает то же меню, что и у волны: выбор запускает волну
+        // с этими настройками.
+        let menu = Some(Lib(Message::Wave(Msg::Menu)));
         let head: Element<'a, App> = if let Some((label, tip)) = close {
             row![
-                // Таблетка открывает то же меню, что и у волны: выбор
-                // запускает волну с этими настройками.
-                source_pill(label, Some(Lib(Message::Wave(Msg::Menu)))),
+                source_pill(label, room, menu),
                 widgets::with_tooltip(
-                    widgets::icon_button(
-                        Icon::Close,
-                        Size::S,
-                        false,
-                        Some(Lib(Message::Wave(Msg::Start))),
-                    ),
+                    on_backdrop(Icon::Close, 18.0, Lib(Message::Wave(Msg::Start))),
                     tip,
                     iced::widget::tooltip::Position::Right,
                 ),
             ]
-            .spacing(8)
+            .spacing(6)
             .align_y(Alignment::Center)
             .into()
         } else {
-            source_pill(self.wave_label(), Some(Lib(Message::Wave(Msg::Menu))))
+            source_pill(self.wave_label(), room, menu)
         };
         let details = center(
             column![
                 art,
-                column![title, artists, tags]
-                    .spacing(6)
-                    .align_x(Alignment::Center),
-                buttons,
-                quality,
-                next,
+                Space::new().height(breath(size.height, 0.036, 12.0, 26.0)),
+                title,
+                Space::new().height(4),
+                artists,
             ]
-            .spacing(if size.height < 480.0 { 4 } else { 10 })
+            .push(tags)
+            .push(Space::new().height(breath(size.height, 0.024, 6.0, 18.0)))
+            .push(buttons)
+            .push(Space::new().height(breath(size.height, 0.016, 4.0, 12.0)))
+            .push(foot)
             .align_x(Alignment::Center),
         );
         // Кнопка не меняет положение из-за высоты обложки и меток трека.
@@ -1786,48 +1765,64 @@ impl Library {
     }
 }
 
-/// Таблетка источника над названием: подпись и ⌄. `on_press` — меню
-/// настроек волны; без него таблетка не нажимается, без наведения и
+/// Всё в таблетке источника, кроме подписи: значки, промежутки и поля.
+const PILL_CHROME: f32 = 12.0 + 16.0 + 8.0 + 8.0 + 16.0 + 10.0;
+
+/// Непрозрачность подложки у кнопок поверх фона волны.
+const PLATE: f32 = 0.4;
+const PLATE_HOVER: f32 = 0.7;
+
+/// Кнопка со значком поверх фона волны: с подложкой цвета страницы, иначе на
+/// ярком фоне значок теряется.
+fn on_backdrop<'a>(name: Icon, glyph: f32, on_press: App) -> Element<'a, App> {
+    let button = button(center(icon(name, glyph, theme::text_primary())))
+        .width(HEAD_HEIGHT)
+        .height(HEAD_HEIGHT)
+        .padding(0)
+        .style(|_, _| button::Style::default())
+        .on_press(on_press);
+    anim::hover_fill(
+        button,
+        theme::alpha(theme::surface_1(), PLATE),
+        theme::alpha(theme::surface_1(), PLATE_HOVER),
+        widgets::RADIUS_M,
+    )
+    .into()
+}
+
+/// Таблетка источника над названием: подпись не шире `room` и ⌄. `on_press` —
+/// меню настроек волны; без него таблетка не нажимается, без наведения и
 /// курсора-руки.
-fn source_pill<'a>(label: String, on_press: Option<App>) -> Element<'a, App> {
-    // Одно целое: подпись и шеврон в одном ряду, равные отступы по краям,
-    // у шеврона ни подложки, ни своей кнопки.
+fn source_pill<'a>(label: String, room: f32, on_press: Option<App>) -> Element<'a, App> {
+    const REST: f32 = 0.62;
+    const HOVER: f32 = 0.82;
+    // Одно целое: подпись и шеврон в одном ряду, у шеврона ни подложки, ни
+    // своей кнопки.
     let content = row![
         icon(Icon::Wave, 16.0, theme::text_primary()),
         container(theme::line(label, Style::BodyStrong, theme::text_primary()))
-            .max_width(360)
+            .max_width(room)
             .clip(true),
-        icon(Icon::ChevronDown, 16.0, theme::text_secondary()),
+        icon(Icon::ChevronDown, 16.0, theme::text_primary()),
     ]
-    .spacing(6)
+    .spacing(8)
     .align_y(Alignment::Center);
-    let style = |fill: f32| button::Style {
-        background: Some(theme::alpha(theme::bg(), 0.55 - fill).into()),
-        border: Border::default()
-            .rounded(widgets::ROUND)
-            .width(1)
-            .color(theme::alpha(theme::text_primary(), 0.1)),
-        ..button::Style::default()
-    };
+    let content = container(content)
+        .height(HEAD_HEIGHT)
+        .center_y(HEAD_HEIGHT)
+        .padding(iced::Padding::default().left(12).right(10));
+    let plate = |share: f32| theme::alpha(theme::surface_1(), share);
     match on_press {
-        // Наведение подсвечивает всю таблетку.
-        Some(message) => mouse_pointer(
+        Some(message) => mouse_pointer(anim::hover_fill(
             button(content)
-                .padding([6, 14])
-                .style(move |_, status| match status {
-                    button::Status::Hovered | button::Status::Pressed => style(0.2),
-                    _ => style(0.1),
-                })
+                .padding(0)
+                .style(|_, _| button::Style::default())
                 .on_press(message),
-        ),
-        None => container(content)
-            .padding([6, 14])
-            .style(move |_| container::Style {
-                background: Some(theme::alpha(theme::text_primary(), 0.1).into()),
-                border: Border::default().rounded(widgets::ROUND),
-                ..container::Style::default()
-            })
-            .into(),
+            plate(REST),
+            plate(HOVER),
+            widgets::RADIUS_M,
+        )),
+        None => anim::hover_fill(content, plate(REST), plate(REST), widgets::RADIUS_M).into(),
     }
 }
 
@@ -1847,13 +1842,6 @@ impl Library {
         let settings = &self.wave.settings;
         let pick = |pick: Pick| Lib(Message::Wave(Msg::Pick(pick)));
         let header = row![
-            container(icon(Icon::Wave, 20.0, theme::accent()))
-                .center(34)
-                .style(|_| container::Style {
-                    background: Some(theme::accent_soft().into()),
-                    border: Border::default().rounded(12),
-                    ..container::Style::default()
-                }),
             container(theme::line(
                 "Настройки волны",
                 Style::Headline,
@@ -1869,12 +1857,12 @@ impl Library {
         ]
         .spacing(10)
         .align_y(Alignment::Center);
-        let mut groups = column![].spacing(16);
+        let mut groups = column![].spacing(14);
         // Занятия — только если список получен.
         if let Stations::Ready(activities) = &self.wave.stations
             && !activities.is_empty()
         {
-            let mut pills = vec![choice_pill(
+            let mut pills = vec![widgets::choice(
                 "Любое".to_owned(),
                 settings.activity.is_none(),
                 pick(Pick::Activity(None)),
@@ -1884,7 +1872,7 @@ impl Library {
                     .activity
                     .as_ref()
                     .is_some_and(|chosen| chosen.tag == activity.tag);
-                pills.push(choice_pill(
+                pills.push(widgets::choice(
                     activity.name.clone(),
                     selected,
                     pick(Pick::Activity(Some(activity.clone()))),
@@ -1940,7 +1928,7 @@ impl Library {
             container(theme::label(
                 "Выбор сразу запускает новую волну",
                 Style::Caption,
-                theme::text_secondary(),
+                theme::text_tertiary(),
             ))
             .width(Length::Fill),
             reset,
@@ -1951,19 +1939,15 @@ impl Library {
         let groups = scroll::smooth(
             iced::widget::scrollable(container(groups).padding(iced::Padding::default().right(6)))
                 .width(Length::Fill)
-                .direction(iced::widget::scrollable::Direction::Vertical(
-                    iced::widget::scrollable::Scrollbar::new()
-                        .width(4)
-                        .scroller_width(4),
-                ))
+                .direction(scroll::bar(0.0))
                 .style(scroll::thin),
         );
-        let content = anim::motion(column![header, groups, widgets::divider(), footer].spacing(12))
-            .reveal(theme::surface_2(), frame.content);
+        let content = anim::motion(column![header, groups, footer].spacing(12))
+            .reveal(theme::popover(), frame.content);
         let card = container(content)
             .width(width)
             .max_height(height)
-            .padding([14, 18])
+            .padding([12, 16])
             .style(move |_| widgets::menu_card(frame));
         let card =
             anim::motion(iced::widget::opaque(card)).offset(0.0, -7.0 * (1.0 - frame.motion));
@@ -1987,9 +1971,9 @@ impl Library {
 }
 
 /// Отступ таблетки источника от верха страницы и её высота.
-const HEAD_INSET: f32 = 12.0;
-const HEAD_HEIGHT: f32 = 32.0;
-const WAVE_MENU_WIDTH: f32 = 512.0;
+const HEAD_INSET: f32 = 16.0;
+const HEAD_HEIGHT: f32 = 36.0;
+const WAVE_MENU_WIDTH: f32 = 560.0;
 const WAVE_MENU_MARGIN: f32 = 10.0;
 const TITLE_BAR: f32 = crate::ui::gate::TITLE_BAR_HEIGHT;
 
@@ -2007,7 +1991,7 @@ fn menu_bounds(window: iced::Size, center: f32) -> (f32, f32, f32, f32) {
 /// Группа таблеток с подписью.
 fn group<'a>(title: &'a str, pills: Vec<Element<'a, App>>) -> Element<'a, App> {
     column![
-        theme::line(title, Style::BodyStrong, theme::text_primary()),
+        theme::line(title, Style::Secondary, theme::text_secondary()),
         row(pills).spacing(6).wrap().vertical_spacing(6),
     ]
     .spacing(8)
@@ -2022,13 +2006,13 @@ fn choices<'a, T: Copy + PartialEq>(
     title: fn(T) -> &'static str,
     message: impl Fn(Option<T>) -> App,
 ) -> Vec<Element<'a, App>> {
-    let mut pills = vec![choice_pill(
+    let mut pills = vec![widgets::choice(
         none.to_owned(),
         current.is_none(),
         message(None),
     )];
     for value in all {
-        pills.push(choice_pill(
+        pills.push(widgets::choice(
             title(*value).to_owned(),
             current == Some(*value),
             message(Some(*value)),
@@ -2037,70 +2021,19 @@ fn choices<'a, T: Copy + PartialEq>(
     pills
 }
 
-/// Таблетка-переключатель: выбранная — в цвете акцента.
-fn choice_pill<'a>(title: String, selected: bool, message: App) -> Element<'a, App> {
-    // Место под галочку берём из полей, чтобы выбор не менял перенос строк.
-    let mut label = row![].spacing(4).align_y(Alignment::Center);
-    if selected {
-        label = label.push(icon(Icon::Check, 14.0, theme::accent()));
-    }
-    let pill = button(label.push(theme::line(
-        title,
-        Style::CaptionStrong,
-        if selected {
-            theme::text_primary()
-        } else {
-            theme::text_secondary()
-        },
-    )))
-    .padding([7, if selected { 6 } else { 15 }])
-    .style(move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let background = if selected {
-            theme::mix(
-                theme::surface_2(),
-                theme::accent(),
-                if hovered { 0.27 } else { 0.16 },
-            )
-        } else if hovered {
-            theme::surface_4()
-        } else {
-            theme::surface_3()
-        };
-        button::Style {
-            background: Some(background.into()),
-            border: Border::default().rounded(12).width(1).color(if selected {
-                theme::alpha(theme::accent(), 0.55)
-            } else {
-                Color::TRANSPARENT
-            }),
-            ..button::Style::default()
-        }
-    })
-    .on_press(message);
-    mouse_pointer(pill)
-}
-
 /// Ширины таблеток-заглушек раздела «Занятие», пока список грузится: «Любое»
 /// и примерно столько занятий, сколько обычно приходит.
 const PLACEHOLDER_PILLS: [f32; 9] = [72.0, 104.0, 92.0, 118.0, 86.0, 110.0, 96.0, 124.0, 80.0];
 
-/// Таблетка-заглушка той же высоты, что [`choice_pill`]: неактивная, без
+/// Таблетка-заглушка той же высоты, что [`widgets::choice`]: неактивная, без
 /// подписи.
 fn placeholder_pill<'a>(width: f32) -> Element<'a, App> {
-    button(theme::line(
-        "\u{a0}",
-        Style::CaptionStrong,
-        theme::text_secondary(),
-    ))
-    .width(width)
-    .padding([7, 12])
-    .style(|_, _| button::Style {
-        background: Some(theme::surface_3().into()),
-        border: Border::default().rounded(12),
-        ..button::Style::default()
-    })
-    .into()
+    widgets::block(
+        width,
+        widgets::CHOICE,
+        theme::surface_3(),
+        widgets::CHOICE_RADIUS,
+    )
 }
 
 /// Курсор-«рука» над кнопкой.
@@ -2319,8 +2252,11 @@ mod tests {
 
     #[test]
     fn cover_shrinks_in_a_small_window() {
-        assert_eq!(cover_side(iced::Size::new(1040.0, 668.0)), COVER);
-        assert!(cover_side(iced::Size::new(720.0, 475.0)) < COVER);
+        assert_eq!(cover_side(iced::Size::new(1680.0, 900.0)), COVER);
+        // Окно 1280×800 и наименьшее 960×600.
+        let usual = cover_side(iced::Size::new(1040.0, 668.0));
+        let least = cover_side(iced::Size::new(720.0, 468.0));
+        assert!(least < usual && usual < COVER);
         assert!(cover_side(iced::Size::new(235.0, 668.0)) <= 235.0);
     }
 

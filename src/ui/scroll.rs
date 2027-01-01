@@ -34,8 +34,10 @@ const GLIDE_TAU: f32 = 0.075;
 const GLIDE_DONE: f32 = 0.5;
 /// Ширина полосы (зона, за которую можно ухватиться) и ручки.
 pub const RAIL_WIDTH: f32 = 14.0;
-const THUMB_WIDTH: f32 = 6.0;
-const THUMB_WIDTH_ACTIVE: f32 = 8.0;
+const THUMB_WIDTH: f32 = 4.0;
+const THUMB_WIDTH_ACTIVE: f32 = 6.0;
+/// Отступ ручки от правого края острова.
+pub const EDGE: f32 = 3.0;
 /// Самая короткая ручка.
 const THUMB_MIN: f32 = 40.0;
 /// Отступ ручки от краёв полосы по вертикали.
@@ -738,26 +740,41 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for AtLeast<'_, Message> {
     }
 }
 
-/// Вид `scrollable` в карточках: тонкая ручка без жёлоба, под курсором ярче.
+/// Вертикальная полоса `scrollable` с тонкой ручкой в `margin` от края; вид к
+/// ней — [`thin`].
+pub fn bar(margin: f32) -> scrollable::Direction {
+    scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new()
+            .width(THUMB_WIDTH)
+            .scroller_width(THUMB_WIDTH)
+            .margin(margin),
+    )
+}
+
+/// Цвет ручки: в покое, под курсором и пока её тянут.
+fn thumb_color(hovered: bool, dragged: bool) -> Color {
+    match (dragged, hovered) {
+        (true, _) => theme::text_tertiary(),
+        (false, true) => theme::text_disabled(),
+        (false, false) => theme::surface_4(),
+    }
+}
+
+/// Вид `scrollable`: тонкая ручка без жёлоба, под курсором ярче.
 pub fn thin(_: &Theme, status: scrollable::Status) -> scrollable::Style {
-    let active = match status {
-        scrollable::Status::Active { .. } => false,
+    let (hovered, dragged) = match status {
+        scrollable::Status::Active { .. } => (false, false),
         scrollable::Status::Hovered {
             is_vertical_scrollbar_hovered,
             ..
-        } => is_vertical_scrollbar_hovered,
-        scrollable::Status::Dragged { .. } => true,
+        } => (is_vertical_scrollbar_hovered, false),
+        scrollable::Status::Dragged { .. } => (false, true),
     };
     let rail = scrollable::Rail {
         background: None,
         border: Border::default(),
         scroller: scrollable::Scroller {
-            background: if active {
-                theme::text_secondary()
-            } else {
-                theme::surface_4()
-            }
-            .into(),
+            background: thumb_color(hovered, dragged).into(),
             border: Border::default().rounded(THUMB_WIDTH),
         },
     };
@@ -948,15 +965,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Rail<'_, Message> {
         } else {
             THUMB_WIDTH
         };
-        let color: Color = match (state.grab.is_some(), state.hovered) {
-            (true, _) => theme::text_secondary(),
-            (false, true) => theme::text_tertiary(),
-            (false, false) => theme::text_disabled(),
-        };
+        let color = thumb_color(state.hovered, state.grab.is_some());
         renderer.fill_quad(
             Quad {
                 bounds: Rectangle {
-                    x: bounds.x + (bounds.width - width) / 2.0,
+                    x: bounds.x + bounds.width - EDGE - width,
                     y: track_y + top,
                     width,
                     height: length,

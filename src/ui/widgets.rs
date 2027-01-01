@@ -1,7 +1,7 @@
 //! Общие элементы окна: кнопки, карточки, логотип, обложки, плашки.
 
 use iced::widget::{
-    Space, button, center, column, container, hover, image, row, stack, text, tooltip,
+    Space, button, center, column, container, image, row, stack, text, text_input, tooltip,
 };
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Shadow, Vector};
 
@@ -10,17 +10,29 @@ use super::anim;
 use super::icons::{Icon, icon, spinner};
 use super::theme::{self, Style};
 
-/// Скругления из `tokens.md`.
+/// Скругления: обложка в строке; кнопка, поле и пункт меню; всплывающее меню;
+/// остров окна и диалог.
 pub const RADIUS_S: f32 = 6.0;
 pub const RADIUS_M: f32 = 10.0;
-pub const RADIUS_XL: f32 = 20.0;
+pub const RADIUS_L: f32 = 14.0;
+pub const RADIUS_XL: f32 = 16.0;
 pub const ROUND: f32 = 999.0;
+
+/// Заливка кнопки без акцента ([`theme::tint`]): в покое, при наведении и при
+/// нажатии. У кнопки со значком в покое заливки нет.
+pub const TINT: f32 = 0.055;
+pub const TINT_HOVER: f32 = 0.1;
+pub const TINT_PRESSED: f32 = 0.15;
+const TINT_STRONG: f32 = 0.2;
 
 /// Вид кнопки с подписью.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Primary,
     Secondary,
+    /// [`Kind::Secondary`] на карточке: там заливка заметнее, иначе кнопка
+    /// сливается с подложкой.
+    OnCard,
     Danger,
 }
 
@@ -32,7 +44,7 @@ impl Kind {
         }
         match self {
             Self::Primary => theme::on_accent(),
-            Self::Secondary => theme::text_primary(),
+            Self::Secondary | Self::OnCard => theme::text_primary(),
             Self::Danger => theme::error(),
         }
     }
@@ -40,26 +52,20 @@ impl Kind {
     fn background(self, status: button::Status) -> Option<Color> {
         use button::Status::{Active, Disabled, Hovered, Pressed};
         match (self, status) {
-            (Self::Primary, Active) => Some(theme::accent()),
+            (Self::Primary, Active) => Some(theme::accent_fill()),
             (Self::Primary, Hovered) => Some(theme::accent_hover()),
             (Self::Primary, Pressed) => Some(theme::accent_pressed()),
-            // «Таблетка» с рамкой: без заливки, при наведении — лёгкий фон.
-            (Self::Secondary, Active) => None,
-            (Self::Secondary, Hovered) => Some(theme::surface_3()),
-            (Self::Secondary, Pressed) => Some(theme::surface_4()),
+            (Self::Secondary, Active) => Some(theme::tint(TINT)),
+            (Self::Secondary, Hovered) => Some(theme::tint(TINT_HOVER)),
+            (Self::Secondary, Pressed) => Some(theme::tint(TINT_PRESSED)),
+            (Self::OnCard, Active) => Some(theme::tint(TINT_HOVER)),
+            (Self::OnCard, Hovered) => Some(theme::tint(TINT_PRESSED)),
+            (Self::OnCard, Pressed) => Some(theme::tint(TINT_STRONG)),
             (Self::Danger, Active) => Some(theme::error_soft()),
             (Self::Danger, Hovered) => Some(theme::error_hover()),
             (Self::Danger, Pressed) => Some(theme::error_pressed()),
-            (Self::Secondary, Disabled) => None,
-            (_, Disabled) => Some(theme::surface_2()),
-        }
-    }
-
-    fn border(self, status: button::Status) -> Color {
-        match (self, status) {
-            (Self::Secondary, button::Status::Disabled) => theme::surface_3(),
-            (Self::Secondary, _) => theme::outline(),
-            _ => Color::TRANSPARENT,
+            (Self::Secondary | Self::OnCard, Disabled) => None,
+            (_, Disabled) => Some(theme::tint(TINT)),
         }
     }
 }
@@ -74,17 +80,13 @@ fn button_style(kind: Kind, status: button::Status) -> button::Style {
     button::Style {
         background: background.map(Background::Color),
         text_color: kind.content(status != button::Status::Disabled),
-        border: Border {
-            color: kind.border(status),
-            width: if kind == Kind::Secondary { 1.0 } else { 0.0 },
-            radius: ROUND.into(),
-        },
+        border: Border::default().rounded(RADIUS_M),
         shadow: Shadow::default(),
         snap: true,
     }
 }
 
-/// Кнопка-«таблетка» с подписью и необязательной иконкой, высота 40.
+/// Кнопка с подписью и необязательной иконкой, высота 40.
 /// `on_press: None` — кнопка недоступна.
 pub fn action<'a>(
     kind: Kind,
@@ -147,7 +149,7 @@ fn action_button<'a>(
 ) -> Element<'a, Message> {
     let color = kind.content(on_press.is_some());
     let mut content = row![].spacing(8).align_y(Alignment::Center);
-    let left = if leading.is_some() { 16.0 } else { 18.0 };
+    let left = if leading.is_some() { 14.0 } else { 16.0 };
     if let Some(leading) = leading {
         content = content.push(leading);
     }
@@ -164,7 +166,7 @@ fn action_button<'a>(
         .height(40)
         .padding(Padding {
             top: 0.0,
-            right: 18.0,
+            right: 16.0,
             bottom: 0.0,
             left,
         })
@@ -181,10 +183,10 @@ fn action_button<'a>(
         (Some(idle), None) => (idle, theme::clear(idle)),
         (None, None) => (Color::TRANSPARENT, Color::TRANSPARENT),
     };
-    anim::hover_fill(button, idle, hovered, ROUND).into()
+    anim::hover_fill(button, idle, hovered, RADIUS_M).into()
 }
 
-/// Размер круглой иконочной кнопки.
+/// Размер кнопки со значком.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     /// 40 px, иконка 20.
@@ -193,7 +195,7 @@ pub enum Size {
     S,
 }
 
-/// Круглая кнопка с иконкой. `active` — включённая функция (акцент).
+/// Кнопка со значком. `active` — включённая функция (акцент).
 /// Без `on_press` кнопка недоступна.
 pub fn icon_button<'a>(
     name: Icon,
@@ -205,12 +207,22 @@ pub fn icon_button<'a>(
         Size::M => (40.0, 20.0),
         Size::S => (32.0, 18.0),
     };
+    icon_button_sized(name, side, glyph, active, on_press)
+}
+
+/// [`icon_button`] со своей стороной и размером значка.
+pub fn icon_button_sized<'a>(
+    name: Icon,
+    side: f32,
+    glyph: f32,
+    active: bool,
+    on_press: Option<Message>,
+) -> Element<'a, Message> {
     let enabled = on_press.is_some();
     let make = move |hovered: bool, on_press: Option<Message>| -> Element<'a, Message> {
         let color = match (enabled, active, hovered) {
             (false, _, _) => theme::text_disabled(),
-            (true, true, false) => theme::accent(),
-            (true, true, true) => theme::accent_hover(),
+            (true, true, _) => theme::accent_text(),
             (true, false, false) => theme::text_secondary(),
             (true, false, true) => theme::text_primary(),
         };
@@ -220,10 +232,10 @@ pub fn icon_button<'a>(
             .padding(0)
             .style(move |_, status| button::Style {
                 background: match status {
-                    button::Status::Pressed => Some(theme::surface_4().into()),
+                    button::Status::Pressed => Some(theme::tint(TINT).into()),
                     _ => None,
                 },
-                border: Border::default().rounded(ROUND),
+                border: Border::default().rounded(RADIUS_M),
                 ..button::Style::default()
             })
             .on_press_maybe(on_press)
@@ -231,15 +243,151 @@ pub fn icon_button<'a>(
     };
     if enabled {
         anim::hover_fill(
-            hover(make(false, None), make(true, on_press)),
-            theme::clear(theme::surface_3()),
-            theme::surface_3(),
-            ROUND,
+            anim::swap(make(false, None), make(true, on_press)),
+            theme::tint(0.0),
+            theme::tint(TINT_HOVER),
+            RADIUS_M,
         )
         .into()
     } else {
         make(false, None)
     }
+}
+
+/// Переключатель из нескольких вариантов: подсветка выбранного переезжает
+/// пружиной. Вариант без сообщения недоступен. `plate` — с подложкой: она нужна
+/// внутри карточек настроек, а на странице варианты стоят сами по себе.
+pub fn segmented<'a>(
+    items: impl IntoIterator<Item = (String, Option<Message>)>,
+    selected: usize,
+    plate: bool,
+) -> Element<'a, Message> {
+    const RADIUS: f32 = 8.0;
+    const PAD: f32 = 3.0;
+    let segments = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, message))| {
+            let make = move |label: String, color: Color| {
+                button(container(theme::line(label, Style::SecondaryStrong, color)).center_y(30))
+                    .padding([0, 12])
+                    .style(|_, _| button::Style::default())
+            };
+            let Some(message) = message else {
+                return make(label, theme::text_disabled()).into();
+            };
+            if index == selected {
+                return make(label, theme::text_primary()).on_press(message).into();
+            }
+            anim::swap(
+                make(label.clone(), theme::text_secondary()),
+                make(label, theme::text_primary()).on_press(message),
+            )
+        });
+    // В светлом тоне выбранный вариант — белая карточка с тенью на сером, в
+    // тёмном — просто светлее.
+    let (base, color, shadow) = match (theme::current_tone(), plate) {
+        (theme::Tone::Dark, _) => (theme::surface_1(), theme::surface_4(), Shadow::default()),
+        (theme::Tone::Light, true) => (
+            theme::surface_3(),
+            theme::surface_1(),
+            Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.16),
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 3.0,
+            },
+        ),
+        (theme::Tone::Light, false) => (theme::surface_1(), theme::surface_3(), Shadow::default()),
+    };
+    let strip = anim::glide(
+        iced::widget::Row::from_iter(segments),
+        selected,
+        color,
+        shadow,
+        RADIUS,
+    );
+    if !plate {
+        return strip.into();
+    }
+    container(strip)
+        .padding(PAD)
+        .style(move |_| container::Style {
+            background: Some(base.into()),
+            border: Border::default().rounded(RADIUS_M),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Высота таблетки выбора и её скругление.
+pub const CHOICE: f32 = 32.0;
+pub const CHOICE_RADIUS: f32 = 9.0;
+
+/// Таблетка выбора (настройки волны, пресеты эквалайзера): выбранная залита
+/// акцентом.
+pub fn choice<'a>(title: String, selected: bool, on_press: Message) -> Element<'a, Message> {
+    let color = if selected {
+        theme::on_accent()
+    } else {
+        theme::text_primary()
+    };
+    let pill =
+        button(container(theme::line(title, Style::SecondaryMedium, color)).center_y(CHOICE))
+            .padding([0, 12])
+            .style(|_, _| button::Style::default())
+            .on_press(on_press);
+    let (idle, hovered) = choice_fill(selected);
+    anim::hover_fill(pill, idle, hovered, CHOICE_RADIUS).into()
+}
+
+/// Заливка таблетки выбора: в покое и под мышью.
+pub fn choice_fill(selected: bool) -> (Color, Color) {
+    if selected {
+        (theme::accent_fill(), theme::accent_hover())
+    } else {
+        (theme::surface_3(), theme::surface_4())
+    }
+}
+
+/// Вид поля ввода: заливка без рамки, в фокусе — тонкая рамка акцентом.
+pub fn field_style(_: &iced::Theme, status: text_input::Status) -> text_input::Style {
+    // Рамка только в фокусе: прозрачная съедала бы пиксель заливки по краю.
+    let (share, width) = match status {
+        text_input::Status::Focused { .. } => (TINT_HOVER, 1.0),
+        text_input::Status::Hovered => (TINT_HOVER, 0.0),
+        text_input::Status::Active | text_input::Status::Disabled => (TINT, 0.0),
+    };
+    text_input::Style {
+        background: theme::tint(share).into(),
+        border: Border {
+            color: theme::accent(),
+            width,
+            radius: RADIUS_M.into(),
+        },
+        icon: theme::text_tertiary(),
+        placeholder: theme::text_tertiary(),
+        value: theme::text_primary(),
+        selection: theme::alpha(theme::accent(), 0.35),
+    }
+}
+
+/// Ссылка справа от заголовка («Все треки»): тихая, под мышью с подложкой.
+pub fn more_link<'a>(caption: &'a str, on_press: Message) -> Element<'a, Message> {
+    let make = |color: Color| {
+        button(theme::line(caption, Style::SecondaryStrong, color))
+            .padding([4, 8])
+            .style(|_, _| button::Style::default())
+    };
+    anim::hover_fill(
+        anim::swap(
+            make(theme::text_secondary()),
+            make(theme::text_primary()).on_press(on_press),
+        ),
+        theme::tint(0.0),
+        theme::tint(TINT),
+        8.0,
+    )
+    .into()
 }
 
 /// Подсказка при наведении.
@@ -250,12 +398,12 @@ pub fn with_tooltip<'a>(
 ) -> Element<'a, Message> {
     tooltip(
         content,
-        container(theme::line(tip, Style::Caption, theme::text_primary()))
-            .padding([6, 10])
+        // Цвета наоборот: подсказку не спутать с меню и карточками.
+        container(theme::line(tip, Style::Caption, theme::bg()))
+            .padding([5, 9])
             .style(|_| container::Style {
-                background: Some(theme::surface_3().into()),
-                border: Border::default().rounded(RADIUS_S),
-                shadow: raised_shadow(),
+                background: Some(theme::text_primary().into()),
+                border: Border::default().rounded(7),
                 ..container::Style::default()
             }),
         position,
@@ -289,7 +437,7 @@ pub fn popover_card(alpha: f32, radius: f32) -> container::Style {
     let mut shadow = popover_shadow();
     shadow.color.a *= alpha;
     container::Style {
-        background: Some(theme::alpha(theme::surface_2(), alpha).into()),
+        background: Some(theme::alpha(theme::popover(), alpha).into()),
         border: Border::default()
             .rounded(radius)
             .width(1)
@@ -301,10 +449,7 @@ pub fn popover_card(alpha: f32, radius: f32) -> container::Style {
 
 /// Общая рамка для выпадающих меню трека и волны.
 pub fn menu_card(frame: anim::Popover) -> container::Style {
-    let mut card = popover_card(frame.shell, RADIUS_XL);
-    card.border.color = theme::alpha(theme::text_primary(), 0.11 * frame.shell);
-    card.shadow.offset.y = 8.0;
-    card
+    popover_card(frame.shell, RADIUS_L)
 }
 
 /// Сплошной прямоугольник: фон, разделитель, полоса скелетона.
@@ -339,18 +484,26 @@ pub fn cover_shadow() -> Shadow {
     }
 }
 
-/// Карточка входа и подписки: 480 px, `surface-1`, рамка, радиус 20.
+/// Скругление карточек на странице: строк настроек, блоков статистики.
+pub const RADIUS_CARD: f32 = 12.0;
+
+/// Карточка на странице: спокойная заливка без рамки.
+pub fn card_style(_: &iced::Theme) -> container::Style {
+    container::Style {
+        background: Some(theme::surface_2().into()),
+        border: Border::default().rounded(RADIUS_CARD),
+        ..container::Style::default()
+    }
+}
+
+/// Карточка входа и подписки: остров шириной 480 px.
 pub fn card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(content)
         .width(480)
         .padding(40)
         .style(|_| container::Style {
             background: Some(theme::surface_1().into()),
-            border: Border {
-                color: theme::border(),
-                width: 1.0,
-                radius: RADIUS_XL.into(),
-            },
+            border: Border::default().rounded(RADIUS_XL),
             ..container::Style::default()
         })
         .into()
@@ -461,7 +614,7 @@ pub fn picture<'a>(
         .width(size)
         .height(size)
         .border_radius(radius)
-        .opacity(opacity)
+        .opacity(opacity * theme::ink())
         .into()
 }
 
@@ -480,7 +633,7 @@ pub fn cover<'a>(art: CoverArt<'_>, size: f32, radius: f32) -> Element<'a, Messa
             .width(size)
             .height(size)
             .style(move |_| container::Style {
-                background: Some(background),
+                background: Some(background.scale_alpha(theme::ink())),
                 border: Border::default().rounded(radius),
                 ..container::Style::default()
             })
@@ -515,9 +668,9 @@ pub fn link<'a>(caption: String, style: Style, on_press: Message) -> Element<'a,
     .style(|_, status| button::Style {
         background: None,
         text_color: if status == button::Status::Hovered {
-            theme::accent_hover()
+            theme::text_primary()
         } else {
-            theme::accent()
+            theme::accent_text()
         },
         ..button::Style::default()
     })

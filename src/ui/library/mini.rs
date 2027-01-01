@@ -13,20 +13,23 @@ use super::super::marquee::marquee;
 use super::super::mini;
 use super::super::theme::{self, Style};
 use super::super::widgets::{self, Size};
-use super::{App, Lib, Library, Message, bar, clock, crossfade_cover};
+use super::{App, Lib, Library, Message, clock, crossfade_cover};
 use crate::api::Track;
 
-/// Обложка в высокой раскладке и в низкой.
-const TALL_COVER: f32 = 220.0;
+/// Обложка в высокой раскладке и в низкой, их скругления.
+const TALL_COVER: f32 = 236.0;
+const TALL_RADIUS: f32 = 12.0;
 const COMPACT_COVER: f32 = 108.0;
+const COMPACT_RADIUS: f32 = 10.0;
 /// Высота полосы с кнопками окна.
 const BAR: f32 = 36.0;
 /// Боковой отступ шапки и ряда кнопок.
 const SIDE: f32 = 8.0;
-/// Боковой отступ названия, исполнителя и перемотки: одна ось и равные поля.
-const TEXT_SIDE: f32 = 24.0;
+/// Боковой отступ названия и исполнителя, он же у перемотки: одна ось и
+/// равные поля.
+const TEXT_SIDE: f32 = 20.0;
 /// Ширина подписей времени по сторонам перемотки: одинаковая.
-const TIME_WIDTH: f32 = 40.0;
+const TIME_WIDTH: f32 = 36.0;
 
 impl Library {
     /// Шаблон адреса большой обложки: из неё считается цвет фона.
@@ -76,55 +79,21 @@ impl Library {
         }
     }
 
-    /// Ползунок перемотки с временем: слева текущее, справа общее (если
+    /// Дорожка перемотки с временем: слева текущее, справа общее (если
     /// `with_total`).
-    fn mini_seek<'a>(&'a self, with_total: bool, now: Instant) -> Element<'a, App> {
-        let has_track = self.current_shown().is_some();
-        let total = self.current_duration();
-        let seekable = has_track && total.is_some();
-        let shown = self.player.seeking.unwrap_or(self.player.position);
-        let position = total.map_or(shown, |total| shown.min(total));
-        let range_end = total.unwrap_or(0.0).max(1.0);
-        let total_text = match (has_track, total) {
-            (true, None) => "-:--".to_owned(),
-            (_, total) => clock(total.unwrap_or(0.0)),
-        };
-        let slider = mouse_area(bar(
-            0.0..=range_end,
-            position.min(range_end),
-            seekable,
-            anim::progress(&self.motion.seek_hover, now),
-            |value| Lib(Message::SeekDrag(value)),
-            Some(Lib(Message::SeekCommit)),
-        ))
-        .on_enter(Lib(Message::SeekHover(true)))
-        .on_exit(Lib(Message::SeekHover(false)));
-        let mut line = row![
-            theme::line(clock(position), Style::Caption, theme::text_tertiary())
-                .width(TIME_WIDTH)
-                .align_x(Alignment::End),
-            container(slider).width(Length::Fill),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        if with_total {
-            line = line.push(
-                theme::line(total_text, Style::Caption, theme::text_tertiary()).width(TIME_WIDTH),
-            );
-        }
-        line.into()
+    fn mini_seek(&self, with_total: bool, now: Instant) -> Element<'_, App> {
+        self.seek_row(now, TIME_WIDTH, with_total, theme::tint(0.16))
     }
 
     /// Кнопка play/pause: круг в цвете акцента.
-    fn mini_play<'a>(&'a self, side: f32) -> Element<'a, App> {
+    fn mini_play<'a>(&'a self, side: f32, now: Instant) -> Element<'a, App> {
         let has_track = self.current_shown().is_some();
-        let playing = self.player.playing;
-        let color = theme::on_accent();
-        let glyph = if playing {
-            icon(Icon::PauseFilled, side * 0.46, color)
+        let color = if has_track {
+            theme::on_accent()
         } else {
-            icon(Icon::PlayFilled, side * 0.46, color)
+            theme::text_disabled()
         };
+        let glyph = self.play_glyph(side * 0.46, color, now);
         let play = button(center(glyph))
             .width(side)
             .height(side)
@@ -140,7 +109,13 @@ impl Library {
             })
             .on_press_maybe(has_track.then_some(Lib(Message::TogglePlay)));
         if has_track {
-            anim::hover_fill(play, theme::accent(), theme::accent_hover(), widgets::ROUND).into()
+            anim::hover_fill(
+                play,
+                theme::accent_fill(),
+                theme::accent_hover(),
+                widgets::ROUND,
+            )
+            .into()
         } else {
             play.into()
         }
@@ -216,11 +191,11 @@ impl Library {
             .map(|track| Lib(Message::ToggleLike(track.clone())));
         let on = |message: Message| has_track.then_some(Lib(message));
         let cover: Element<'a, App> = match self.current_shown() {
-            Some(track) => self.mini_art(covers, track, TALL_COVER, 16.0, now),
+            Some(track) => self.mini_art(covers, track, TALL_COVER, TALL_RADIUS, now),
             None => container(center(icon(Icon::Empty, 40.0, theme::text_secondary())))
                 .width(TALL_COVER)
                 .height(TALL_COVER)
-                .style(|_| super::surface_2(16.0))
+                .style(|_| super::surface_2(TALL_RADIUS))
                 .into(),
         };
         let volume = if self.player.muted {
@@ -263,7 +238,7 @@ impl Library {
         .align_y(Alignment::Center);
         let controls = row![
             container(left).width(Length::Fill).align_x(Alignment::End),
-            self.mini_play(48.0),
+            self.mini_play(52.0, now),
             container(right)
                 .width(Length::Fill)
                 .align_x(Alignment::Start),
@@ -297,11 +272,11 @@ impl Library {
         let has_track = self.current_shown().is_some();
         let on = |message: Message| has_track.then_some(Lib(message));
         let cover: Element<'a, App> = match self.current_shown() {
-            Some(track) => self.mini_art(covers, track, COMPACT_COVER, 12.0, now),
+            Some(track) => self.mini_art(covers, track, COMPACT_COVER, COMPACT_RADIUS, now),
             None => container(center(icon(Icon::Empty, 28.0, theme::text_secondary())))
                 .width(COMPACT_COVER)
                 .height(COMPACT_COVER)
-                .style(|_| super::surface_2(12.0))
+                .style(|_| super::surface_2(COMPACT_RADIUS))
                 .into(),
         };
         let total = self.current_duration();
@@ -325,9 +300,9 @@ impl Library {
         .align_y(Alignment::Start);
         let controls = row![
             widgets::icon_button(Icon::PreviousFilled, Size::M, false, on(Message::Previous)),
-            self.mini_play(40.0),
+            self.mini_play(40.0, now),
             widgets::icon_button(Icon::NextFilled, Size::M, false, on(Message::Next)),
-            container(theme::line(time, Style::Caption, theme::text_tertiary()))
+            container(theme::line(time, Style::Caption, theme::text_secondary()))
                 .width(Length::Fill)
                 .align_x(Alignment::End),
         ]

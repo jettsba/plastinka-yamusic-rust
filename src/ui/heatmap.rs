@@ -91,14 +91,14 @@ impl Geometry {
 /// — бледнее нуля.
 fn cell_color(cell: &HeatCell) -> Color {
     if cell.future {
-        return theme::alpha(theme::surface_3(), 0.4);
+        return theme::alpha(theme::surface_4(), 0.4);
     }
     level_color(cell.level)
 }
 
 fn level_color(level: u8) -> Color {
     match level {
-        0 => theme::surface_3(),
+        0 => theme::surface_4(),
         1 => theme::alpha(theme::accent(), 0.25),
         2 => theme::alpha(theme::accent(), 0.5),
         3 => theme::alpha(theme::accent(), 0.75),

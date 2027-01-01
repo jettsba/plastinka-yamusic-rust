@@ -100,50 +100,19 @@ pub enum Msg {
     Done(String, u64, Report),
 }
 
-/// Кнопка «Скачать всё». Нет подписки или треков для скачивания — кнопки нет
-/// или она неактивна.
-pub(super) fn download_all_action<'a>(
-    key: &ListKey,
-    shown: bool,
-    enabled: bool,
-) -> Element<'a, App> {
-    if !shown {
-        return Space::new().into();
-    }
-    widgets::action(
-        Kind::Secondary,
-        Some(Icon::Download),
-        "Скачать всё",
-        enabled.then(|| Lib(Message::Download(Msg::List(key.clone())))),
-    )
-}
-
-/// «Скачать всё» круглой кнопкой со значком и подсказкой (узкая шапка).
-pub(super) fn download_all_icon<'a>(key: &ListKey, shown: bool, enabled: bool) -> Element<'a, App> {
-    if !shown {
-        return Space::new().into();
+/// Кнопка «Скачать всё». Нет треков для скачивания — она неактивна. `short` —
+/// только значок с подсказкой (узкая шапка).
+pub(super) fn download_all<'a>(key: &ListKey, enabled: bool, short: bool) -> Element<'a, App> {
+    const CAPTION: &str = "Скачать всё";
+    let message = enabled.then(|| Lib(Message::Download(Msg::List(key.clone()))));
+    if !short {
+        return widgets::action(Kind::Secondary, Some(Icon::Download), CAPTION, message);
     }
     widgets::with_tooltip(
-        widgets::icon_button(
-            Icon::Download,
-            widgets::Size::M,
-            false,
-            enabled.then(|| Lib(Message::Download(Msg::List(key.clone())))),
-        ),
-        "Скачать всё",
+        widgets::icon_button(Icon::Download, widgets::Size::M, false, message),
+        CAPTION,
         tooltip::Position::Top,
     )
-}
-
-/// Расширение списка кнопок страницы: «Слушать», «Перемешать» и «Скачать всё».
-pub(super) fn with_download<'a>(
-    buttons: Element<'a, App>,
-    all: Element<'a, App>,
-) -> Element<'a, App> {
-    row![buttons, all]
-        .spacing(10)
-        .align_y(Alignment::Center)
-        .into()
 }
 
 impl Library {
@@ -437,13 +406,13 @@ impl Library {
         };
         let dir_control: Element<'_, App> = row![
             widgets::action(
-                Kind::Secondary,
+                Kind::OnCard,
                 None,
                 "Изменить…",
                 Some(Lib(Message::Download(Msg::Pick))),
             ),
             widgets::action(
-                Kind::Secondary,
+                Kind::OnCard,
                 None,
                 "Открыть папку",
                 self.dl
@@ -467,7 +436,7 @@ impl Library {
         let cancel_control: Element<'_, App> =
             if !self.dl.queue.is_idle() || !self.dl.pending.is_empty() {
                 widgets::action(
-                    Kind::Secondary,
+                    Kind::OnCard,
                     None,
                     "Отменить",
                     Some(Lib(Message::Download(Msg::Cancel))),

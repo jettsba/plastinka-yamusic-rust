@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher};
 use iced::animation::Animation;
 use iced::time::Instant;
 use iced::widget::{Space, center, column, container, row};
-use iced::{Alignment, Element, Length, Task};
+use iced::{Alignment, Color, Element, Length, Padding, Task};
 
 use super::super::anim;
 use super::super::covers::Covers;
@@ -24,8 +24,15 @@ use crate::lyrics::{self, Lyrics, LyricsError, Outcome, Request};
 pub const PANEL_WIDTH: f32 = 360.0;
 /// Через сколько после открытия панели очереди её уже можно прокручивать.
 const QUEUE_SCROLL_AFTER: std::time::Duration = std::time::Duration::from_millis(120);
-/// Боковой отступ текста в панели.
-const PAD: f32 = 24.0;
+/// Боковой отступ текста в панели и поля под подписью источника.
+const PAD: f32 = 20.0;
+const FOOT: f32 = 16.0;
+/// Насколько видны строки рядом со звучащей, через одну, через две и дальше, и
+/// все строки, пока текст листают. На светлой панели бледный текст
+/// теряется быстрее, поэтому там доли больше.
+const PANEL: ([f32; 4], f32) = ([0.66, 0.54, 0.42, 0.42], 0.7);
+const PANEL_LIGHT: ([f32; 4], f32) = ([0.74, 0.62, 0.5, 0.5], 0.7);
+const FULLSCREEN: ([f32; 4], f32) = ([0.66, 0.54, 0.43, 0.37], 0.72);
 
 /// Для какого трека и с какими настройками загружен текст.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -385,9 +392,24 @@ impl Library {
         if shown <= 0.0 {
             return None;
         }
-        let (title, (body, footer)) = match self.lyrics.side {
-            Side::Lyrics => ("Текст песни", self.lyrics_content(Style::Title, turn)),
-            Side::Queue => ("Очередь", (self.queue_content(covers), None)),
+        let (title, body, footer) = match self.lyrics.side {
+            Side::Lyrics => {
+                let shades = match theme::current_tone() {
+                    theme::Tone::Dark => PANEL,
+                    theme::Tone::Light => PANEL_LIGHT,
+                };
+                let (body, footer) = self.lyrics_content(Style::Title, line_colors(shades), turn);
+                let footer = footer.map(|footer| {
+                    container(footer.view(theme::text_tertiary())).padding(Padding {
+                        top: 12.0,
+                        right: PAD,
+                        bottom: FOOT,
+                        left: PAD,
+                    })
+                });
+                ("Текст песни", body, footer)
+            }
+            Side::Queue => ("Очередь", self.queue_content(covers), None),
         };
         let header = row![
             container(theme::line(title, Style::Headline, theme::text_primary()))
@@ -400,22 +422,16 @@ impl Library {
             ),
         ]
         .align_y(Alignment::Center)
-        .padding([0.0, PAD]);
-        let mut inner = column![
-            Space::new().height(16),
-            header,
-            Space::new().height(8),
-            body
-        ]
-        .width(PANEL_WIDTH)
-        .height(Length::Fill);
-        inner = inner.push(
-            container(match footer {
-                Some(footer) => footer.view(),
-                None => theme::line("", Style::Caption, theme::text_tertiary()).into(),
-            })
-            .padding([12.0, PAD]),
-        );
+        .padding(Padding {
+            top: 14.0,
+            right: 12.0,
+            bottom: 6.0,
+            left: PAD,
+        });
+        let inner = column![header, body]
+            .push(footer)
+            .width(PANEL_WIDTH)
+            .height(Length::Fill);
         Some(
             row![
                 Space::new().width(super::PAGE_GAP * shown),
@@ -434,22 +450,26 @@ impl Library {
         )
     }
 
-    /// Текст для полноэкранного плеера.
-    pub(super) fn lyrics_fullscreen(&self, turn: f32) -> Element<'_, App> {
-        let (body, footer) = self.lyrics_content(Style::Display, turn);
-        let mut column = column![body].height(Length::Fill);
-        if let Some(footer) = footer {
-            column = column.push(container(footer.view()).padding([8.0, 0.0]));
-        }
-        container(column)
+    /// Текст для полноэкранного плеера; `style` — размер строк.
+    pub(super) fn lyrics_fullscreen(&self, style: Style, turn: f32) -> Element<'_, App> {
+        let (body, footer) = self.lyrics_content(style, line_colors(FULLSCREEN), turn);
+        let footer = footer.map(|footer| {
+            container(footer.view(line_colors(FULLSCREEN).free)).padding(Padding::default().top(12))
+        });
+        container(column![body].push(footer).height(Length::Fill))
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     }
 
-    /// Содержимое по состоянию и подпись источника внизу. `style` — размер
-    /// строк текста.
-    fn lyrics_content(&self, style: Style, turn: f32) -> (Element<'_, App>, Option<Footer>) {
+    /// Содержимое по состоянию и подпись источника внизу. `style` и `colors` —
+    /// размер и цвета строк текста.
+    fn lyrics_content(
+        &self,
+        style: Style,
+        colors: Colors,
+        turn: f32,
+    ) -> (Element<'_, App>, Option<Footer>) {
         let Some(key) = self.lyrics_key() else {
             return (
                 note(Icon::Lyrics, "Ничего не играет", "Включите трек", None),
@@ -459,7 +479,7 @@ impl Library {
         match self.lyrics.view_for(&key) {
             Some(Load::Ready(_, Outcome::Found(found))) => {
                 let footer = footer(found);
-                (self.lyrics_lines(found, &key, style), Some(footer))
+                (self.lyrics_lines(found, &key, style, colors), Some(footer))
             }
             Some(Load::Ready(_, Outcome::Instrumental)) => (
                 note(Icon::Lyrics, "Инструментал", "В этом треке нет слов", None),
@@ -496,15 +516,22 @@ impl Library {
         }
     }
 
-    fn lyrics_lines<'a>(&'a self, found: &'a Lyrics, key: &Key, style: Style) -> Element<'a, App> {
+    fn lyrics_lines<'a>(
+        &'a self,
+        found: &'a Lyrics,
+        key: &Key,
+        style: Style,
+        colors: Colors,
+    ) -> Element<'a, App> {
+        // В полноэкранном плеере поля вокруг текста уже есть.
+        let pad = if matches!(style, Style::Title) {
+            PAD
+        } else {
+            0.0
+        };
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         key.hash(&mut hasher);
         let id = hasher.finish();
-        let colors = Colors {
-            past: theme::text_tertiary(),
-            active: theme::text_primary(),
-            future: theme::text_secondary(),
-        };
         if let Some(lines) = &found.synced {
             let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
             let times: Vec<u64> = lines.iter().map(|line| line.time_ms).collect();
@@ -517,14 +544,27 @@ impl Library {
                     },
                 ),
             )
-            .padding([0.0, PAD])
+            .padding([0.0, pad])
             .into();
         }
         let plain = found.plain.as_deref().unwrap_or_default();
         let texts: Vec<&str> = plain.lines().map(str::trim).collect();
         container(lyrics_view(texts, Vec::new(), None, style, colors, id))
-            .padding([0.0, PAD])
+            .padding([0.0, pad])
             .into()
+    }
+}
+
+/// Цвета строк: основной текст, у каждой следующей доли бледнее. Прозрачность, а
+/// не готовый цвет: в полноэкранном плеере под строками обложка.
+fn line_colors((near, free): ([f32; 4], f32)) -> Colors {
+    let text = theme::text_primary();
+    // Своя прозрачность у текста тоже бывает: он проступает вместе с плеером.
+    let shade = |share: f32| theme::alpha(text, text.a * share);
+    Colors {
+        active: text,
+        near: near.map(shade),
+        free: shade(free),
     }
 }
 
@@ -535,8 +575,8 @@ struct Footer {
 }
 
 impl Footer {
-    fn view<'a>(self) -> Element<'a, App> {
-        let text = theme::line(self.text, Style::Caption, theme::text_tertiary());
+    fn view<'a>(self, color: Color) -> Element<'a, App> {
+        let text = theme::line(self.text, Style::Caption, color);
         match self.url {
             Some(url) => row![
                 text,

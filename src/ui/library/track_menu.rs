@@ -18,7 +18,7 @@ use iced::time::Instant;
 use iced::widget::{
     Space, button, column, container, mouse_area, opaque, row, scrollable, text_input,
 };
-use iced::{Alignment, Border, Color, Element, Length, Padding, Point, Size, Task};
+use iced::{Alignment, Border, Element, Length, Padding, Point, Size, Task};
 
 use super::lyrics as lyrics_panel;
 use super::pages::{Load, Page as ScreenPage, Target};
@@ -35,12 +35,14 @@ use crate::ui::widgets::{self, CoverArt, Kind, Size as ButtonSize};
 use crate::ui::{Failure, FailureKind, anim, scroll};
 
 /// Карточка меню: ширина, высота пункта, поля, строка с названием трека,
-/// разделитель (отступы 4 + линия 1 + 4).
+/// разделитель (отступы 6 + линия 1 + 6).
 pub(super) const MENU_WIDTH: f32 = 288.0;
 const MENU_ITEM: f32 = 34.0;
 const MENU_PAD: f32 = 8.0;
 const MENU_TITLE: f32 = 60.0;
-const MENU_SEPARATOR: f32 = 9.0;
+const MENU_SEPARATOR: f32 = 13.0;
+/// Скругление пункта.
+const MENU_ITEM_RADIUS: f32 = 9.0;
 /// Отступ меню и диалогов от края окна.
 const EDGE: f32 = 8.0;
 /// Ширина диалогов.
@@ -1252,7 +1254,7 @@ impl Library {
             .map(|entry| match entry {
                 Entry::Slot(slot) => self.slot_view(menu, slot),
                 Entry::Separator => container(widgets::divider())
-                    .padding([4, 10])
+                    .padding([6, 10])
                     .width(Length::Fill)
                     .into(),
             })
@@ -1265,22 +1267,19 @@ impl Library {
         let title = column![
             container(
                 row![
-                    widgets::cover(art, 40.0, widgets::RADIUS_M),
-                    container(
-                        column![
-                            theme::line(
-                                shown.display_title(),
-                                Style::BodyStrong,
-                                theme::text_primary()
-                            ),
-                            theme::line(
-                                shown.artists_text(),
-                                Style::Caption,
-                                theme::text_secondary()
-                            ),
-                        ]
-                        .spacing(2)
-                    )
+                    widgets::cover(art, 40.0, widgets::RADIUS_S),
+                    container(column![
+                        theme::line(
+                            shown.display_title(),
+                            Style::BodyStrong,
+                            theme::text_primary()
+                        ),
+                        theme::line(
+                            shown.artists_text(),
+                            Style::Secondary,
+                            theme::text_secondary()
+                        ),
+                    ])
                     .width(Length::Fill)
                     .clip(true)
                 ]
@@ -1290,22 +1289,24 @@ impl Library {
             .padding([0, 8])
             .center_y(MENU_TITLE - 6.0)
             .width(Length::Fill),
-            container(widgets::divider()).padding([0, 8]).height(6),
+            // Список под шапкой прокручивается: линия показывает, где он обрезан.
+            container(if frame.height < content {
+                widgets::divider()
+            } else {
+                Space::new().into()
+            })
+            .padding([0, 8])
+            .height(6),
         ];
         let list = scroll::smooth(
             scrollable(column(items).width(Length::Fill))
                 .height(Length::Fill)
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::new()
-                        .width(4)
-                        .scroller_width(4)
-                        .margin(2),
-                ))
+                .direction(scroll::bar(2.0))
                 .style(scroll::thin),
         );
         let motion = anim::Popover::menu_at(&menu.reveal, now);
         let content = anim::motion(column![title, list].width(Length::Fill))
-            .reveal(theme::surface_2(), motion.content);
+            .reveal(theme::popover(), motion.content);
         let card = container(content)
             .width(MENU_WIDTH)
             .height(frame.height)
@@ -1516,9 +1517,9 @@ impl Library {
             .on_input(|text| tm(Msg::NewName(text)))
             .on_submit(tm(Msg::PlaylistCreate))
             .size(14)
-            .padding([10, 16])
+            .padding([10, 14])
             .width(Length::Fill)
-            .style(field_style);
+            .style(widgets::field_style);
         let create = widgets::action(
             Kind::Secondary,
             Some(Icon::Plus),
@@ -1551,12 +1552,7 @@ impl Library {
                 scroll::smooth(
                     scrollable(column(rows).width(Length::Fill))
                         .width(Length::Fill)
-                        .direction(scrollable::Direction::Vertical(
-                            scrollable::Scrollbar::new()
-                                .width(4)
-                                .scroller_width(4)
-                                .margin(2),
-                        ))
+                        .direction(scroll::bar(2.0))
                         .style(scroll::thin),
                 )
             }
@@ -1629,12 +1625,7 @@ impl Library {
                                 }),
                         )
                         .height(Length::Fill)
-                        .direction(scrollable::Direction::Vertical(
-                            scrollable::Scrollbar::new()
-                                .width(4)
-                                .scroller_width(4)
-                                .margin(2),
-                        ))
+                        .direction(scroll::bar(2.0))
                         .style(scroll::thin),
                     ),
                     theme::line(source, Style::Caption, theme::text_tertiary()),
@@ -1678,7 +1669,7 @@ impl Library {
             Art::Missing => CoverArt::Placeholder(theme::cover_placeholder(&track.id)),
         };
         let head = row![
-            widgets::cover(art, 96.0, widgets::RADIUS_M),
+            widgets::cover(art, 96.0, widgets::RADIUS_CARD),
             column![
                 theme::line(track.display_title(), Style::Title, theme::text_primary()),
                 theme::line(track.artists_text(), Style::Body, theme::text_secondary()),
@@ -1722,12 +1713,7 @@ impl Library {
                     }),
             )
             .height(Length::Fill)
-            .direction(scrollable::Direction::Vertical(
-                scrollable::Scrollbar::new()
-                    .width(4)
-                    .scroller_width(4)
-                    .margin(2),
-            ))
+            .direction(scroll::bar(2.0))
             .style(scroll::thin),
         );
         let content = column![
@@ -1753,37 +1739,17 @@ fn open_in_browser(url: &str) -> Option<Effect> {
 
 // ------------------------------------------------------------ виджеты
 
-fn field_style(_: &iced::Theme, _: text_input::Status) -> text_input::Style {
-    text_input::Style {
-        background: Color::TRANSPARENT.into(),
-        border: Border {
-            color: theme::outline(),
-            width: 1.0,
-            radius: widgets::ROUND.into(),
-        },
-        icon: theme::text_tertiary(),
-        placeholder: theme::text_tertiary(),
-        value: theme::text_primary(),
-        selection: theme::alpha(theme::accent(), 0.35),
-    }
-}
-
 /// Пункт меню: значок слева, подпись, шеврон справа у пунктов-страниц.
 fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element<'a, App> {
     let glyph = match name {
-        Icon::HeartFilled | Icon::Wave | Icon::Radio => theme::accent(),
+        Icon::HeartFilled => theme::accent_text(),
         _ => theme::text_secondary(),
     };
     let mut content = row![
-        icon(name, 17.0, glyph),
-        container(theme::line(
-            caption,
-            Style::Secondary,
-            theme::text_primary()
-        ))
-        .width(Length::Fill),
+        icon(name, 18.0, glyph),
+        container(theme::line(caption, Style::Body, theme::text_primary())).width(Length::Fill),
     ]
-    .spacing(10)
+    .spacing(12)
     .align_y(Alignment::Center);
     if submenu {
         content = content.push(icon(Icon::ChevronRight, 16.0, theme::text_tertiary()));
@@ -1798,7 +1764,7 @@ fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element
                 button::Status::Pressed => Some(theme::surface_4().into()),
                 _ => None,
             },
-            border: Border::default().rounded(widgets::RADIUS_M),
+            border: Border::default().rounded(MENU_ITEM_RADIUS),
             ..button::Style::default()
         })
         .on_press(message);
@@ -1806,7 +1772,7 @@ fn item<'a>(name: Icon, caption: String, message: App, submenu: bool) -> Element
         item,
         theme::clear(theme::surface_3()),
         theme::surface_3(),
-        widgets::RADIUS_M,
+        MENU_ITEM_RADIUS,
     )
     .into()
 }
@@ -1817,16 +1783,7 @@ fn dialog_shell<'a>(content: Element<'a, App>) -> Element<'a, App> {
         .width(Length::Fill)
         .max_width(DIALOG_WIDTH)
         .padding(24)
-        .style(|_| iced::widget::container::Style {
-            background: Some(theme::surface_2().into()),
-            border: Border {
-                color: theme::outline(),
-                width: 1.0,
-                radius: widgets::RADIUS_XL.into(),
-            },
-            shadow: widgets::popover_shadow(),
-            ..iced::widget::container::Style::default()
-        });
+        .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
     let scrim = container(opaque(card))
         .center(Length::Fill)
         .padding(EDGE)
@@ -1855,17 +1812,20 @@ fn playlist_row<'a>(
     });
     let mine = busy == Some(card.kind.as_str());
     let trailing: Element<'a, App> = if mine {
-        spinner(16.0, theme::accent(), turn).into()
+        spinner(16.0, theme::accent_text(), turn).into()
     } else {
         Space::new().into()
     };
     let content = row![
         widgets::cover(art, 40.0, widgets::RADIUS_S),
         column![
-            theme::line(card.title.as_str(), Style::Body, theme::text_primary()),
-            theme::line(count, Style::Secondary, theme::text_tertiary()),
+            theme::line(
+                card.title.as_str(),
+                Style::BodyMedium,
+                theme::text_primary()
+            ),
+            theme::line(count, Style::Secondary, theme::text_secondary()),
         ]
-        .spacing(2)
         .width(Length::Fill),
         trailing,
     ]

@@ -8,7 +8,7 @@ use iced::task;
 use iced::widget::{
     Space, center, column, container, mouse_area, opaque, right, row, scrollable, stack,
 };
-use iced::{Alignment, Border, Element, Length, Padding, Shadow};
+use iced::{Alignment, Border, Element, Length, Padding};
 
 use super::anim;
 use super::library;
@@ -253,8 +253,8 @@ fn window_button<'a>(name: Icon, on_press: Message, close: bool) -> Element<'a, 
                     button::Status::Hovered | button::Status::Pressed if close => {
                         Some(theme::CLOSE_HOVER.into())
                     }
-                    button::Status::Hovered => Some(theme::surface_3().into()),
-                    button::Status::Pressed => Some(theme::surface_4().into()),
+                    button::Status::Hovered => Some(theme::tint(widgets::TINT).into()),
+                    button::Status::Pressed => Some(theme::tint(widgets::TINT_HOVER).into()),
                     _ => None,
                 },
                 ..button::Style::default()
@@ -262,7 +262,7 @@ fn window_button<'a>(name: Icon, on_press: Message, close: bool) -> Element<'a, 
             .on_press(on_press.clone())
             .into()
     };
-    iced::widget::hover(make(false), make(true))
+    anim::swap(make(false), make(true))
 }
 
 /// Экран до главного окна: содержимое по центру, внизу обязательная строка.
@@ -638,24 +638,12 @@ pub fn paywall<'a>(paywall: &'a Paywall, turn: f32) -> Element<'a, Message> {
 pub fn toast<'a>(text: &'a str, insets: (f32, f32), shown: f32) -> Element<'a, Message> {
     let card = container(theme::label(
         text,
-        Style::Body,
+        Style::BodyMedium,
         theme::alpha(theme::text_primary(), shown),
     ))
     .max_width(560)
-    .padding([12, 16])
-    .style(move |_| container::Style {
-        background: Some(theme::alpha(theme::surface_3(), shown).into()),
-        border: Border {
-            color: theme::alpha(theme::outline(), shown),
-            width: 1.0,
-            radius: widgets::RADIUS_M.into(),
-        },
-        shadow: Shadow {
-            color: theme::alpha(widgets::popover_shadow().color, 0.5 * shown),
-            ..widgets::popover_shadow()
-        },
-        ..container::Style::default()
-    });
+    .padding([10, 16])
+    .style(move |_| widgets::popover_card(shown, widgets::RADIUS_M));
     container(anim::motion(card).offset(0.0, 16.0 * (1.0 - shown)))
         .width(Length::Fill)
         .height(Length::Fill)
@@ -703,21 +691,14 @@ pub fn dialog<'a>(
         Some(Message::CloseDialog),
     ))
     .padding(Padding::default().right(CARD_PAD - side));
-    let card = container(stack![body, close])
+    // Во всю ширину карточки: иначе крестик встал бы по краю текста.
+    let card = container(stack![body, close].width(Length::Fill))
         .width(f32::min(width, window.width - 2.0 * CARD_GAP))
         .padding(Padding::from([CARD_PAD, side]))
-        .style(move |_| container::Style {
-            background: Some(theme::surface_2().into()),
-            border: Border {
-                color: theme::outline(),
-                width: 1.0,
-                radius: widgets::RADIUS_XL.into(),
-            },
-            shadow: Shadow {
-                color: theme::alpha(widgets::popover_shadow().color, 0.5 * shown),
-                ..widgets::popover_shadow()
-            },
-            ..container::Style::default()
+        .style(move |_| {
+            let mut style = widgets::popover_card(1.0, widgets::RADIUS_XL);
+            style.shadow.color.a *= shown;
+            style
         });
     // Карточка чуть подрастает и проявляется, затемнение густеет.
     let hidden = 1.0 - shown;
@@ -915,12 +896,7 @@ fn whats_new<'a>(height: f32) -> Element<'a, Message> {
         .padding(Padding::from([0.0, CARD_PAD]));
     let items = scrollable(items)
         .width(Length::Fill)
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(4)
-                .scroller_width(4)
-                .margin(8),
-        ))
+        .direction(scroll::bar(8.0))
         .style(scroll::thin);
     let title = column![
         theme::line(

@@ -31,6 +31,7 @@ mod pause;
 mod pointer;
 mod queue;
 mod queue_store;
+mod rail;
 mod scroll;
 mod settings;
 mod theme;
@@ -3024,7 +3025,7 @@ impl App {
         let with_brand = !matches!(self.screen, Screen::Main(_));
         // Таймер YandexMusicTime — по центру заголовка главного окна.
         let timer = match &self.screen {
-            Screen::Main(library) => library.listen_title(),
+            Screen::Main(library) => library.listen_title(false),
             _ => None,
         };
         let window = container(column![gate::title_bar(with_brand, timer), content])
@@ -3046,8 +3047,9 @@ impl App {
                         self.now,
                         self.compact(),
                         self.size,
+                        self.moment().sidebar,
                         self.turn(),
-                        gate::title_bar(false, library.listen_title()),
+                        gate::title_bar(false, library.listen_title(true)),
                     )
                     .map(dark::scope)
             });

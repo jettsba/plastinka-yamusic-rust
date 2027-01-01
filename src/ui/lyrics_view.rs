@@ -3,14 +3,16 @@
 //! раз в 200 мс, поэтому виджет сам ведёт её от последней известной (с
 //! небольшим опережением, чтобы строка загоралась вместе с голосом) и просит
 //! перерисовку ровно к началу следующей строки. Прокрутка к активной строке —
-//! по времени (ease-out за 400 мс, при смене цели подхватывается без рывка),
-//! цвет строк меняется за 200 мс. Колесо и тачпад двигают текст сразу, с той
+//! по времени (ease-out за 420 мс, при смене цели подхватывается без рывка).
+//! Чем дальше строка от звучащей, тем она бледнее; пока текст листают руками,
+//! все строки одинаково читаются. Колесо и тачпад двигают текст сразу, с той
 //! же короткой доводкой, что у остальных списков окна (`scroll::Glide`):
 //! долгая доводка здесь ощущалась как задержка ввода. Кадры (~60 в секунду)
 //! просятся только пока идёт доводка; в покое окно не перерисовывается вовсе.
 
 use std::time::Duration;
 
+use iced::Animation;
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Renderer as _};
 use iced::advanced::text::{self, Renderer as _, paragraph::Plain};
@@ -21,20 +23,22 @@ use iced::time::Instant;
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
 use iced::{Color, Element, Event, Length, Pixels, Point, Rectangle, Size, Theme, mouse, window};
 
+use super::anim;
 use super::scroll::{self, Glide};
 use super::theme::{self, Style};
 
 /// Где стоит активная строка: доля высоты сверху.
 const FOCUS: f32 = 0.3;
-/// Свободное место под последней строкой, долей высоты: чтобы и последняя
-/// строка могла встать на место активной.
+/// Свободное место над первой строкой и под последней, долей высоты. Снизу
+/// его больше: чтобы и последняя строка могла встать на место активной.
+const HEAD: f32 = 0.12;
 const TAIL: f32 = 0.6;
-/// Промежуток между строками.
-const GAP: f32 = 14.0;
+/// Промежуток между строками, долей высоты строки.
+const GAP: f32 = 0.36;
 /// Сколько длится доводка прокрутки.
-const SCROLL_TIME: Duration = Duration::from_millis(400);
+const SCROLL_TIME: Duration = Duration::from_millis(420);
 /// Сколько длится смена цвета строки.
-const COLOR_TIME: Duration = Duration::from_millis(200);
+const COLOR_TIME: Duration = SCROLL_TIME;
 /// Кадр во время доводки (~60 в секунду).
 const FRAME: Duration = Duration::from_millis(16);
 /// Опережение: строка загорается чуть раньше метки, потому что звук идёт
@@ -42,6 +46,11 @@ const FRAME: Duration = Duration::from_millis(16);
 pub const LEAD_MS: u64 = 180;
 /// Пауза в тексте (пустая строка) выше этой доли высоты строки.
 const PAUSE_HEIGHT: f32 = 0.6;
+/// На какой доле высоты строки она гаснет, заходя за край: буквы не режутся
+/// пополам.
+const EDGE: f32 = 0.25;
+/// Строку выше этой доли области не гасим: иначе она пропала бы целиком.
+const TALL: f32 = 0.5;
 
 /// Последняя известная позиция плеера и когда она пришла.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,12 +106,22 @@ pub fn scroll_target(line_top: f32, viewport: f32, content: f32) -> f32 {
     (line_top - viewport * FOCUS).clamp(0.0, max)
 }
 
-/// Номер строки под точкой `y` (в координатах содержимого). Промежутки между
-/// строками делятся пополам.
-pub fn hit(lines: &[(f32, f32)], y: f32) -> Option<usize> {
+/// Номер строки под точкой `y` (в координатах содержимого). Промежутки `gap`
+/// между строками делятся пополам.
+pub fn hit(lines: &[(f32, f32)], gap: f32, y: f32) -> Option<usize> {
     lines
         .iter()
-        .position(|(top, height)| y >= top - GAP / 2.0 && y < top + height + GAP / 2.0)
+        .position(|(top, height)| y >= top - gap / 2.0 && y < top + height + gap / 2.0)
+}
+
+/// Видимость строки у края области: 1 — помещается целиком, 0 — зашла за
+/// край на `edge` или больше. `top` — от верха области.
+pub fn edge_fade(top: f32, height: f32, viewport: f32, edge: f32) -> f32 {
+    if height >= viewport * TALL {
+        return 1.0;
+    }
+    let over = (-top).max(top + height - viewport).max(0.0);
+    1.0 - (over / edge.max(1.0)).min(1.0)
 }
 
 /// Прокрутка по времени: кубическая кривая Эрмита от текущего положения со
@@ -189,27 +208,35 @@ impl Scroll {
     }
 }
 
-/// Цвета строк: прошедшие, звучащая, будущие.
+/// Цвета строк.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Colors {
-    pub past: Color,
+    /// Звучащая и та, что под мышью.
     pub active: Color,
-    pub future: Color,
+    /// Соседняя со звучащей, через одну, через две и все дальше.
+    pub near: [Color; 4],
+    /// Все, пока текст листают, и весь текст без меток времени.
+    pub free: Color,
 }
 
 impl Colors {
-    /// Цвет строки `index` при активной `active`.
+    /// Цвет строки `index` при активной `active`. До начала пения ближней
+    /// считается первая строка.
     fn of(&self, index: usize, active: Option<usize>) -> Color {
-        match active {
-            Some(active) if index == active => self.active,
-            Some(active) if index < active => self.past,
-            _ => self.future,
-        }
+        let distance = active.map_or(index.saturating_add(1), |active| active.abs_diff(index));
+        let Some(step) = distance.checked_sub(1) else {
+            return self.active;
+        };
+        self.near
+            .get(step)
+            .or(self.near.last())
+            .copied()
+            .unwrap_or(self.free)
     }
 }
 
-/// Цвет строки в момент смены активной: плавный переход от прежнего класса к
-/// новому. `progress` — 0…1.
+/// Цвет строки в момент смены активной: плавный переход от прежнего к новому.
+/// `progress` — 0…1.
 pub fn blend(
     colors: &Colors,
     index: usize,
@@ -269,6 +296,30 @@ impl<'a, Message> LyricsView<'a, Message> {
         self
     }
 
+    /// Промежуток между строками.
+    fn gap(&self) -> f32 {
+        let (_, line_height, _) = self.style.metrics();
+        (line_height * GAP).round()
+    }
+
+    /// Строка под курсором, если по ней можно щёлкнуть.
+    fn under(&self, state: &State, bounds: Rectangle, cursor: mouse::Cursor) -> Option<usize> {
+        if self.on_press.is_none() || self.times.is_empty() {
+            return None;
+        }
+        let position = cursor.position_over(bounds)?;
+        let index = hit(
+            &state.tops,
+            self.gap(),
+            position.y - bounds.y + state.offset(),
+        )?;
+        // Пауза между куплетами — пустая строка, выделять нечего.
+        self.lines
+            .get(index)
+            .is_some_and(|line| !line.is_empty())
+            .then_some(index)
+    }
+
     fn text<'t>(&self, content: &'t str, width: f32) -> text::Text<&'t str, iced::Font> {
         let (size, line_height, font) = self.style.metrics();
         text::Text {
@@ -307,6 +358,10 @@ struct State {
     /// Какая строка была активной до последней смены и когда сменилась.
     from_active: Option<usize>,
     changed: Option<Instant>,
+    /// Текст листают руками: строки светлеют до одного цвета.
+    free: Animation<bool>,
+    /// Строка под мышью.
+    hovered: Option<usize>,
     /// Момент последнего кадра: по нему рисуем.
     now: Instant,
     /// Первый показ после смены текста: встаём на место без проезда.
@@ -326,6 +381,8 @@ impl Default for State {
             active: None,
             from_active: None,
             changed: None,
+            free: anim::settled(false, COLOR_TIME),
+            hovered: None,
             now,
             fresh: true,
         }
@@ -355,9 +412,11 @@ impl State {
             .is_some_and(|at| now.saturating_duration_since(at) < COLOR_TIME)
     }
 
+    /// Доля смены цвета: сначала быстро, чтобы строка загоралась с голосом.
     fn color_progress(&self, now: Instant) -> f32 {
         self.changed.map_or(1.0, |at| {
-            now.saturating_duration_since(at).as_secs_f32() / COLOR_TIME.as_secs_f32()
+            let share = now.saturating_duration_since(at).as_secs_f32() / COLOR_TIME.as_secs_f32();
+            1.0 - (1.0 - share.clamp(0.0, 1.0)).powi(3)
         })
     }
 }
@@ -393,7 +452,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
             .paragraphs
             .resize_with(self.lines.len(), Plain::default);
         let (_, line_height, _) = self.style.metrics();
-        let mut y = size.height * FOCUS;
+        let gap = self.gap();
+        let mut y = size.height * HEAD;
         state.tops.clear();
         for (line, paragraph) in self.lines.iter().zip(state.paragraphs.iter_mut()) {
             let height = if line.is_empty() {
@@ -403,7 +463,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                 paragraph.min_height()
             };
             state.tops.push((y, height));
-            y += height + GAP;
+            y += height + gap;
         }
         state.content = y + size.height * TAIL;
         state.viewport = size.height;
@@ -449,19 +509,18 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                         glide: None,
                     },
                 };
+                if !self.times.is_empty() && !state.free.value() {
+                    state.free.go_mut(true, Instant::now());
+                }
                 shell.capture_event();
                 shell.request_redraw();
             }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                if let (Some(on_press), Some(position)) =
-                    (&self.on_press, cursor.position_over(bounds))
-                    && !self.times.is_empty()
+                if let Some(on_press) = &self.on_press
+                    && let Some(index) = self.under(state, bounds, cursor)
                 {
-                    let y = position.y - bounds.y + state.offset();
-                    if let Some(index) = hit(&state.tops, y) {
-                        shell.publish(on_press(index));
-                        shell.capture_event();
-                    }
+                    shell.publish(on_press(index));
+                    shell.capture_event();
                 }
             }
             Event::Window(window::Event::RedrawRequested(now)) => {
@@ -476,6 +535,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                     // Новая строка: текст снова идёт за ней.
                     if let Motion::Manual { at, .. } = state.motion {
                         state.motion = Motion::Follow(Scroll::rest(at, now));
+                    }
+                    if state.free.value() {
+                        state.free.go_mut(false, now);
                     }
                 }
                 let target = state
@@ -505,7 +567,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                     }
                 }
                 state.fresh = false;
-                let animating = state.moving(now) || state.color_running(now);
+                let animating =
+                    state.moving(now) || state.color_running(now) || state.free.is_animating(now);
                 let playing = self.anchor.is_some_and(|anchor| anchor.playing);
                 let next = position.and_then(|position| until_next(&self.times, position));
                 if let Some(wait) = next_wake(animating, playing, next)
@@ -515,6 +578,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                 }
             }
             _ => {}
+        }
+        // Под мышью строка светлеет; при прокрутке под ней оказывается другая.
+        let hovered = self.under(state, bounds, cursor);
+        if hovered != state.hovered {
+            state.hovered = hovered;
+            shell.request_redraw();
         }
     }
 
@@ -535,6 +604,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
         };
         let offset = state.offset();
         let progress = state.color_progress(state.now);
+        let free = anim::progress(&state.free, state.now);
+        let (_, line_height, _) = self.style.metrics();
         renderer.with_layer(clip, |renderer| {
             for (index, (paragraph, (top, height))) in
                 state.paragraphs.iter().zip(&state.tops).enumerate()
@@ -548,17 +619,33 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
                     continue;
                 }
                 let color = if self.times.is_empty() {
-                    self.colors.future
+                    self.colors.free
+                } else if state.hovered == Some(index) {
+                    self.colors.active
                 } else {
-                    blend(
+                    let color = blend(
                         &self.colors,
                         index,
                         state.from_active,
                         state.active,
                         progress,
-                    )
+                    );
+                    if state.active == Some(index) {
+                        color
+                    } else {
+                        theme::mix(color, self.colors.free, free)
+                    }
                 };
-                renderer.fill_paragraph(paragraph.raw(), Point::new(bounds.x, y), color, clip);
+                let shown = edge_fade(y - bounds.y, *height, bounds.height, line_height * EDGE);
+                if shown <= 0.0 {
+                    continue;
+                }
+                renderer.fill_paragraph(
+                    paragraph.raw(),
+                    Point::new(bounds.x, y),
+                    theme::alpha(color, color.a * shown),
+                    clip,
+                );
             }
         });
     }
@@ -572,15 +659,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for LyricsView<'_, Message>
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<State>();
-        let bounds = layout.bounds();
-        match (&self.on_press, cursor.position_over(bounds)) {
-            (Some(_), Some(position))
-                if !self.times.is_empty()
-                    && hit(&state.tops, position.y - bounds.y + state.offset()).is_some() =>
-            {
-                mouse::Interaction::Pointer
-            }
-            _ => mouse::Interaction::None,
+        match self.under(state, layout.bounds(), cursor) {
+            Some(_) => mouse::Interaction::Pointer,
+            None => mouse::Interaction::None,
         }
     }
 }
@@ -606,12 +687,26 @@ mod tests {
     #[test]
     fn hit_finds_line_with_gaps() {
         let lines = [(100.0, 30.0), (144.0, 60.0)];
-        assert_eq!(hit(&lines, 99.0), Some(0));
-        assert_eq!(hit(&lines, 136.9), Some(0));
-        assert_eq!(hit(&lines, 137.0), Some(1));
-        assert_eq!(hit(&lines, 10.0), None);
-        assert_eq!(hit(&lines, 500.0), None);
-        assert_eq!(hit(&[], 5.0), None);
+        assert_eq!(hit(&lines, 14.0, 99.0), Some(0));
+        assert_eq!(hit(&lines, 14.0, 136.9), Some(0));
+        assert_eq!(hit(&lines, 14.0, 137.0), Some(1));
+        assert_eq!(hit(&lines, 14.0, 10.0), None);
+        assert_eq!(hit(&lines, 14.0, 500.0), None);
+        assert_eq!(hit(&[], 14.0, 5.0), None);
+    }
+
+    #[test]
+    fn line_fades_out_at_the_edges() {
+        // Целиком внутри.
+        assert_eq!(edge_fade(0.0, 40.0, 600.0, 10.0), 1.0);
+        assert_eq!(edge_fade(560.0, 40.0, 600.0, 10.0), 1.0);
+        // Зашла за край наполовину запаса и совсем: сверху и снизу одинаково.
+        assert_eq!(edge_fade(-5.0, 40.0, 600.0, 10.0), 0.5);
+        assert_eq!(edge_fade(565.0, 40.0, 600.0, 10.0), 0.5);
+        assert_eq!(edge_fade(-20.0, 40.0, 600.0, 10.0), 0.0);
+        assert_eq!(edge_fade(580.0, 40.0, 600.0, 10.0), 0.0);
+        // Абзац больше области виден всегда.
+        assert_eq!(edge_fade(-200.0, 900.0, 600.0, 10.0), 1.0);
     }
 
     fn anchor(playing: bool, at: Instant) -> Anchor {
@@ -729,21 +824,24 @@ mod tests {
 
     #[test]
     fn colors_fade_between_classes() {
+        let gray = |level: f32| Color::from_rgb(level, level, level);
         let colors = Colors {
-            past: Color::from_rgb(0.2, 0.2, 0.2),
             active: Color::WHITE,
-            future: Color::from_rgb(0.6, 0.6, 0.6),
+            near: [gray(0.66), gray(0.54), gray(0.42), gray(0.3)],
+            free: gray(0.7),
         };
-        // Строка 2 стала активной (раньше была будущей).
-        assert_eq!(blend(&colors, 2, Some(1), Some(2), 0.0), colors.future);
+        // Строка 2 стала активной (раньше была соседней).
+        assert_eq!(blend(&colors, 2, Some(1), Some(2), 0.0), gray(0.66));
         assert_eq!(blend(&colors, 2, Some(1), Some(2), 1.0), colors.active);
         let half = blend(&colors, 2, Some(1), Some(2), 0.5);
-        assert!(half.r > colors.future.r && half.r < colors.active.r);
-        // Строка 1 из активной стала прошедшей.
-        assert_eq!(blend(&colors, 1, Some(1), Some(2), 1.0), colors.past);
-        // Класс не менялся: цвет прежний на любом шаге.
-        assert_eq!(blend(&colors, 5, Some(1), Some(2), 0.3), colors.future);
-        // Без активной строки все будущие.
-        assert_eq!(blend(&colors, 0, None, None, 1.0), colors.future);
+        assert!(half.r > 0.66 && half.r < colors.active.r);
+        // Строка 1 из активной стала соседней.
+        assert_eq!(blend(&colors, 1, Some(1), Some(2), 1.0), gray(0.66));
+        // Дальние строки уже самые бледные: цвет прежний на любом шаге.
+        assert_eq!(blend(&colors, 9, Some(1), Some(2), 0.3), gray(0.3));
+        assert_eq!(blend(&colors, 0, Some(7), Some(8), 0.3), gray(0.3));
+        // До начала пения ближе всех первая строка.
+        assert_eq!(blend(&colors, 0, None, None, 1.0), gray(0.66));
+        assert_eq!(blend(&colors, 3, None, None, 1.0), gray(0.3));
     }
 }

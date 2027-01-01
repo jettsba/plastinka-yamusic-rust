@@ -31,24 +31,26 @@ fn output_color(rgb: vec3f, alpha: f32) -> vec4f {
     return vec4f(select(rgb, linear, p.motion.z > 0.5), alpha);
 }
 
+// Спектр расходится от кнопки воспроизведения (`motion.w` — её место, доля
+// ширины): басы у неё, верха к краям. Столбики тонкие и кверху тают, чтобы
+// подписи поверх них читались.
 @fragment
 fn bars(v: Vertex) -> @location(0) vec4f {
-    let cell = min(v.uv.x * 64.0, 63.9999);
+    let center = p.motion.w * p.size.x;
+    let pitch = max(center, p.size.x - center) / 64.0;
+    let cell = min(abs(v.uv.x * p.size.x - center) / pitch, 63.9999);
     let index = u32(cell);
     let level = p.levels[index / 4u][index % 4u];
-    let pitch = p.size.x / 64.0;
-    let gap = min(p.size.w, pitch * 0.2);
-    let left = select(gap, 0.0, index == 0u);
-    let right = select(gap, 0.0, index == 63u);
-    let width = pitch - left - right;
-    let h = p.size.y * level;
-    let r = min(2.0 * p.size.w, min(h, 0.5 * width));
-    let x = abs(fract(cell) * pitch - left - width * 0.5) - width * 0.5;
-    let y = p.size.y * (1.0 - v.uv.y) - h;
-    let d = vec2f(x, y) + r;
+    let top = p.size.y * 0.54;
+    let h = top * level;
+    let side = min(2.0 * p.size.w, pitch * 0.25);
+    let y = p.size.y * (1.0 - v.uv.y);
+    let r = min(side, h);
+    let d = vec2f(abs(fract(cell) - 0.5) * pitch - side, y - h) + r;
     let dist = length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0) - r;
     let coverage = clamp(0.5 - dist, 0.0, 1.0) * min(h, 1.0);
-    return output_color(p.tint.rgb, p.tint.a * mask(v.uv) * coverage);
+    let fade = mix(1.0, 0.12, clamp(y / top, 0.0, 1.0));
+    return output_color(p.tint.rgb, p.tint.a * fade * mask(v.uv) * coverage);
 }
 
 // Мягкий гребень и широкая полупрозрачная сторона волны.

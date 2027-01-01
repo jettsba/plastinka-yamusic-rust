@@ -11,6 +11,7 @@ use std::sync::Arc;
 use iced::widget::{Space, button, column, container, row};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding, Task};
 
+use super::super::anim;
 use super::super::covers::Covers;
 use super::super::history::{self, LocalPlay};
 use super::super::history_store;
@@ -18,7 +19,7 @@ use super::super::icons::{Icon, icon, spinner};
 use super::super::queue::{ListKey, Queue};
 use super::super::theme::{self, Style};
 use super::super::widgets::{self, Kind};
-use super::browse::Body;
+use super::browse::{self, Body};
 use super::copies::Link;
 use super::pages::{Page, Target, no_network};
 use super::{
@@ -30,14 +31,15 @@ use crate::api::{self, HistoryContext, HistoryDay, Track};
 /// Сколько строк показываем: длинная история окно не перегружает.
 pub const MAX_ROWS: usize = 200;
 /// Сторона обложки в строке.
-const COVER: f32 = 40.0;
-/// Высота любой строки списка (день, контекст, трек) вместе с отступом до
-/// следующей: строка трека 52 и зазор 6, как было в колонке.
-const HISTORY_ROW: f32 = 58.0;
+const COVER: f32 = 44.0;
+/// Высота любой строки списка: день, контекст, трек.
+const HISTORY_ROW: f32 = 56.0;
 /// Высота заголовка «История» над строками (с отступом сверху).
-const HISTORY_TOP: f32 = PAGE_TOP - LIST_TOP + 48.0;
+const HISTORY_TOP: f32 = PAGE_TOP - LIST_TOP + 44.0;
 /// Высота тихой подписи про сервер под заголовком (когда она есть).
 const NOTICE_HEIGHT: f32 = 40.0;
+/// Поле строки слева: от него до края подсветки.
+const ROW_PAD: f32 = 6.0;
 /// Зазор под заголовком дня.
 const DAY_GAP: f32 = 6.0;
 /// Наибольшая ширина строк.
@@ -502,7 +504,8 @@ impl Library {
         if self.history_notice() {
             head = head.push(self.history_notice_row());
         }
-        self.scroller(self.history_body(), Some(head.into()), move |index| {
+        let head = browse::inset(head).into();
+        self.scroller(self.history_body(), Some(head), move |index| {
             let element: Element<'a, App> = match *rows.get(index)? {
                 HistoryRow::Day(day) => container(theme::line(
                     api::day_label(days.get(day)?.date, today),
@@ -528,7 +531,7 @@ impl Library {
                     )
                 }
             };
-            Some(container(element).max_width(HISTORY_WIDTH).into())
+            Some(browse::inset(container(element).max_width(HISTORY_WIDTH)).into())
         })
     }
 
@@ -554,9 +557,9 @@ impl Library {
         let cover: Element<'a, App> = match (context, first) {
             (HistoryContext::Wave, _) => context_tile(
                 Icon::Wave,
-                theme::accent(),
-                theme::alpha(theme::accent(), 0.14).into(),
-                widgets::ROUND,
+                theme::accent_text(),
+                theme::accent_soft().into(),
+                widgets::RADIUS_S,
             ),
             (HistoryContext::Liked, _) => context_tile(
                 Icon::HeartFilled,
@@ -583,12 +586,7 @@ impl Library {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        let content = container(content).padding(Padding {
-            top: 10.0,
-            right: 6.0,
-            bottom: 4.0,
-            left: 6.0,
-        });
+        let content = container(content).padding([6.0, ROW_PAD]);
         match open {
             Some(open) => button(content)
                 .padding(0)
@@ -631,7 +629,12 @@ impl Library {
             name = name.push(tag);
         }
         let name = name.push(
-            container(theme::line(track.display_title(), Style::Body, title_color)).clip(true),
+            container(theme::line(
+                track.display_title(),
+                Style::BodyMedium,
+                title_color,
+            ))
+            .clip(true),
         );
         // Исполнители, а у трека с другого устройства — ещё и его имя.
         let mut artists = row![theme::line(
@@ -653,33 +656,42 @@ impl Library {
                 COVER,
                 widgets::RADIUS_S
             ),
-            column![name, artists,].spacing(2).width(Length::Fill),
+            column![name, artists].spacing(1).width(Length::Fill),
             heart,
             theme::line(
                 track.duration_text(),
-                Style::Caption,
+                Style::Secondary,
                 theme::text_tertiary()
             )
-            .width(56)
+            .width(48)
             .align_x(Alignment::End),
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        button(content)
+        let row = button(content)
             .width(Length::Fill)
-            .padding(6)
+            .padding(Padding {
+                top: 6.0,
+                right: 12.0,
+                bottom: 6.0,
+                left: ROW_PAD,
+            })
             .style(|_, status| button::Style {
                 background: match status {
-                    button::Status::Hovered | button::Status::Pressed => {
-                        Some(theme::surface_3().into())
-                    }
+                    button::Status::Pressed => Some(theme::surface_3().into()),
                     _ => None,
                 },
-                border: Border::default().rounded(10.0),
+                border: Border::default().rounded(widgets::RADIUS_M),
                 ..button::Style::default()
             })
-            .on_press(play)
-            .into()
+            .on_press(play);
+        anim::hover_fill(
+            row,
+            theme::clear(theme::surface_2()),
+            theme::surface_2(),
+            widgets::RADIUS_M,
+        )
+        .into()
     }
 }
 

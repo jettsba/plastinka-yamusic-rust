@@ -17,7 +17,7 @@ use iced::time::Instant;
 use iced::widget::{Space, button, column, container, row, scrollable};
 use iced::{Alignment, Border, Color, Element, Length, Padding, Task};
 
-use super::{Effect, Library, Message, PAGE_SIDE, PAGE_TOP};
+use super::{Effect, Library, Message, PAGE_TOP, page_side};
 use crate::api::{Ymd, days_from_civil};
 use crate::datasync::{DeviceStats, combine};
 use crate::plugins::PluginSettings;
@@ -31,6 +31,7 @@ use crate::plugins::listen_time::{
 use crate::storage::{self, StorageError};
 use crate::ui::Dialog;
 use crate::ui::Message as App;
+use crate::ui::anim;
 use crate::ui::gate;
 use crate::ui::heatmap;
 use crate::ui::icons::{Icon, icon, spinner};
@@ -50,7 +51,9 @@ const MAX_GAP: Duration = Duration::from_secs(120);
 const MAX_BACKUP: u64 = 4 * 1024 * 1024;
 /// Минимальная ширина карточки на экране статистики.
 const CARD_MIN: f32 = 200.0;
-const CARD_GAP: f32 = 12.0;
+const CARD_GAP: f32 = 8.0;
+/// Толщина полосы дня: та же, что у дорожки в плеере под мышью.
+const WEEK_BAR: f32 = 6.0;
 /// Размер огонька в заголовке.
 const FLAME_SIZE: f32 = 14.0;
 /// Сторона клетки легенды карты.
@@ -830,11 +833,12 @@ impl Library {
     }
 
     /// Таймер для центра заголовка окна. `None` — шапка как раньше.
-    pub(in crate::ui) fn listen_title<'a>(&self) -> Option<Element<'a, App>> {
+    /// `on_cover` — заголовок лежит на обложке полноэкранного плеера.
+    pub(in crate::ui) fn listen_title<'a>(&self, on_cover: bool) -> Option<Element<'a, App>> {
         let title = self
             .listen
             .title(&self.plugins, Instant::now(), today_local())?;
-        Some(title_view(&title, &self.plugins))
+        Some(title_view(&title, &self.plugins, on_cover))
     }
 }
 
@@ -844,7 +848,7 @@ fn flame_color(days: u64) -> Color {
     Color::from_rgb8(r, g, b)
 }
 
-fn title_view<'a>(title: &Title, settings: &PluginSettings) -> Element<'a, App> {
+fn title_view<'a>(title: &Title, settings: &PluginSettings, on_cover: bool) -> Element<'a, App> {
     let caption = |text: String| theme::line(text, Style::Caption, theme::text_secondary());
     let mut items = row![].spacing(6).align_y(Alignment::Center);
     if let Some(time) = &title.time {
@@ -857,7 +861,7 @@ fn title_view<'a>(title: &Title, settings: &PluginSettings) -> Element<'a, App> 
         if settings.listen_flame_title {
             // Нажимаема только таблетка: остальной заголовок (таймер, «|»,
             // пустое место) мышь не ловит, и окно тянется за него.
-            items = items.push(streak_pill(count, settings.listen_label));
+            items = items.push(streak_pill(count, settings.listen_label, on_cover));
         } else {
             items = items.push(caption(streak_text(count, settings.listen_label)));
         }
@@ -873,8 +877,22 @@ fn title_view<'a>(title: &Title, settings: &PluginSettings) -> Element<'a, App> 
 
 /// Таблетка серии в заголовке: огонёк цвета серии, затем число или («Подписи»
 /// включены) «Дней подряд: N»; нажатие открывает «Статистику». Курсор-рука у
-/// кнопки iced по умолчанию.
-fn streak_pill<'a>(count: u64, label: bool) -> Element<'a, App> {
+/// кнопки iced по умолчанию. На обложке (`on_cover`) таблетка полупрозрачная.
+fn streak_pill<'a>(count: u64, label: bool, on_cover: bool) -> Element<'a, App> {
+    let (idle, hovered) = if on_cover {
+        (
+            theme::alpha(theme::bg(), 0.5),
+            theme::alpha(theme::bg(), 0.75),
+        )
+    } else {
+        (
+            theme::base_selected(),
+            match theme::current_tone() {
+                theme::Tone::Dark => theme::surface_3(),
+                theme::Tone::Light => theme::surface_2(),
+            },
+        )
+    };
     let content = row![
         icon(Icon::Flame, FLAME_SIZE, flame_color(count)),
         theme::line(
@@ -886,22 +904,12 @@ fn streak_pill<'a>(count: u64, label: bool) -> Element<'a, App> {
     .spacing(4)
     .align_y(Alignment::Center);
     // Кнопка iced кладёт содержимое к верху: центрируем по высоте явно.
-    button(container(content).center_y(Length::Fill))
+    let pill = button(container(content).center_y(Length::Fill))
         .height(PILL_HEIGHT)
         .padding(Padding::default().left(10).right(12))
-        .style(|_, status| button::Style {
-            background: Some(
-                match status {
-                    button::Status::Hovered | button::Status::Pressed => theme::surface_4(),
-                    _ => theme::surface_3(),
-                }
-                .into(),
-            ),
-            border: Border::default().rounded(widgets::ROUND),
-            ..button::Style::default()
-        })
-        .on_press(App::Library(Message::Nav(super::Section::Stats)))
-        .into()
+        .style(|_, _| button::Style::default())
+        .on_press(App::Library(Message::Nav(super::Section::Stats)));
+    anim::hover_fill(pill, idle, hovered, widgets::ROUND).into()
 }
 
 /// Сколько карточек влезает в ширину `inner` (не меньше одной).
@@ -993,18 +1001,6 @@ async fn pick_backup() -> Result<Option<Box<ListenStats>>, String> {
     }
 }
 
-pub(super) fn card_style(_: &iced::Theme) -> container::Style {
-    container::Style {
-        background: Some(theme::surface_1().into()),
-        border: Border {
-            color: theme::border(),
-            width: 1.0,
-            radius: widgets::RADIUS_M.into(),
-        },
-        ..container::Style::default()
-    }
-}
-
 /// Карточка с подписью и значением; `flame` — цвет огонька слева от значения.
 fn stat_card<'a>(label: &'a str, value: String, flame: Option<Color>) -> Element<'a, App> {
     let mut line = row![].spacing(8).align_y(Alignment::Center);
@@ -1014,39 +1010,15 @@ fn stat_card<'a>(label: &'a str, value: String, flame: Option<Color>) -> Element
     line = line.push(theme::line(value, Style::Title, theme::text_primary()));
     container(
         column![
-            theme::line(label, Style::Secondary, theme::text_tertiary()),
+            theme::line(label, Style::Secondary, theme::text_secondary()),
             line
         ]
-        .spacing(6),
+        .spacing(4),
     )
-    .padding(16)
+    .padding([14, 16])
     .width(Length::Fill)
-    .style(card_style)
+    .style(widgets::card_style)
     .into()
-}
-
-/// Кнопка года: выбранный подсвечен.
-fn heat_pill<'a>(year: i32, selected: bool) -> Element<'a, App> {
-    let color = if selected {
-        theme::text_primary()
-    } else {
-        theme::text_secondary()
-    };
-    button(theme::line(year.to_string(), Style::CaptionStrong, color))
-        .padding([4, 12])
-        .style(move |_, status| button::Style {
-            background: match (selected, status) {
-                (true, _) => Some(theme::surface_4().into()),
-                (false, button::Status::Hovered | button::Status::Pressed) => {
-                    Some(theme::surface_3().into())
-                }
-                _ => None,
-            },
-            border: Border::default().rounded(widgets::ROUND),
-            ..button::Style::default()
-        })
-        .on_press(App::Library(Message::Listen(Msg::HeatYear(year))))
-        .into()
 }
 
 impl Library {
@@ -1089,9 +1061,17 @@ impl Library {
         .align_y(Alignment::Center);
         // Кнопки годов — только если лет больше одного.
         if years.len() > 1 {
-            for choice in years {
-                header = header.push(heat_pill(choice, choice == year));
-            }
+            let selected = years.iter().position(|choice| *choice == year);
+            header = header.push(widgets::segmented(
+                years.into_iter().map(|choice| {
+                    (
+                        choice.to_string(),
+                        Some(App::Library(Message::Listen(Msg::HeatYear(choice)))),
+                    )
+                }),
+                selected.unwrap_or(0),
+                true,
+            ));
         }
         let hover = |day: Option<Ymd>| App::Library(Message::Listen(Msg::HeatHover(day)));
         let legend = row![
@@ -1122,14 +1102,9 @@ impl Library {
             ]
             .spacing(8),
         )
-        .padding(Padding {
-            top: 12.0,
-            right: 16.0,
-            bottom: 12.0,
-            left: 16.0,
-        })
+        .padding([14, 16])
         .width(Length::Fill)
-        .style(card_style)
+        .style(widgets::card_style)
         .into()
     }
 }
@@ -1180,10 +1155,10 @@ fn week_row<'a>(row_data: &WeekRow) -> Element<'a, App> {
     } else {
         let fill = container(Space::new())
             .width(Length::FillPortion(row_data.permille))
-            .height(8)
+            .height(WEEK_BAR)
             .style(|_| container::Style {
                 background: Some(theme::accent().into()),
-                border: Border::default().rounded(4),
+                border: Border::default().rounded(WEEK_BAR / 2.0),
                 ..container::Style::default()
             });
         // Пустой остаток не добавляем: FillPortion(0) iced считает не
@@ -1195,7 +1170,7 @@ fn week_row<'a>(row_data: &WeekRow) -> Element<'a, App> {
         } else {
             row![fill, Space::new().width(Length::FillPortion(rest))]
         };
-        container(parts).width(Length::Fill).height(8).into()
+        container(parts).width(Length::Fill).height(WEEK_BAR).into()
     };
     let line = row![
         container(theme::line(row_data.name, name_style, name_color)).width(120),
@@ -1243,7 +1218,8 @@ impl Library {
         }
         let (now, today) = (Instant::now(), today_local());
         let data = self.listen.stats_data(now, today);
-        let inner = (self.panel_width - 2.0 * PAGE_SIDE).max(CARD_MIN);
+        let side = page_side(self.panel_width);
+        let inner = (self.panel_width - 2.0 * side).max(CARD_MIN);
         let columns = card_columns(inner);
         let periods = vec![
             stat_card("Сегодня", format_long(data.totals.day), None),
@@ -1266,18 +1242,18 @@ impl Library {
         let week = container(
             column![
                 column(rows.iter().map(week_row)).spacing(2),
-                widgets::divider(),
-                theme::line(
+                container(theme::line(
                     format!("Итого за неделю: {}", format_short(data.week.total, false)),
                     Style::BodyStrong,
                     theme::text_primary()
-                ),
+                ))
+                .padding([4, 12]),
             ]
-            .spacing(12),
+            .spacing(8),
         )
-        .padding(16)
+        .padding([10, 4])
         .width(Length::Fill)
-        .style(card_style);
+        .style(widgets::card_style);
         let ready = self.listen.loaded;
         let press = |msg: Msg| ready.then(|| App::Library(Message::Listen(msg)));
         let buttons = row![
@@ -1301,7 +1277,7 @@ impl Library {
                 Some(App::OpenDialog(Dialog::ConfirmListenReset))
             ),
         ]
-        .spacing(12);
+        .spacing(8);
         let mut page = column![
             column![
                 theme::line("Статистика", Style::Display, theme::text_primary()),
@@ -1325,12 +1301,13 @@ impl Library {
         }
         let page = page.push(buttons.wrap());
         scroll::smooth(
-            scrollable(container(page).width(Length::Fill).padding(Padding {
-                top: PAGE_TOP,
-                right: PAGE_SIDE,
-                bottom: PAGE_TOP,
-                left: PAGE_SIDE,
-            }))
+            scrollable(
+                container(page)
+                    .width(Length::Fill)
+                    .padding([PAGE_TOP, side]),
+            )
+            .direction(scroll::bar(scroll::EDGE))
+            .style(scroll::thin)
             .width(Length::Fill)
             .height(Length::Fill),
         )

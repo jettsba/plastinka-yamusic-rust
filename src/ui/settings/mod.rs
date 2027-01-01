@@ -1,18 +1,21 @@
 //! Экран «Настройки»: слева разделы с поиском и кнопкой «Сбросить всё»,
-//! справа страница выбранного раздела из строк с разделителями. Состояние
-//! экрана (раздел, запрос) живёт в окне и в `config.toml` не пишется.
+//! справа страница выбранного раздела из карточек. Состояние экрана (раздел,
+//! запрос) живёт в окне и в `config.toml` не пишется.
 
 pub mod controls;
 mod eq_bands;
 mod eq_page;
 mod pages;
+mod pair;
+mod toggle;
 
 use std::borrow::Cow;
 
-use iced::widget::{Space, button, column, container, row, scrollable, stack};
-use iced::{Alignment, Border, Element, Length, Padding, Task};
+use iced::widget::{Space, button, column, container, row, scrollable};
+use iced::{Alignment, Border, Element, Length, Padding, Shadow, Task};
 
 use super::Message as App;
+use super::anim;
 use super::icons::{Icon, icon};
 use super::library::{Library, PAGE_SIDE, PAGE_TOP};
 use super::palette;
@@ -29,22 +32,34 @@ pub use pages::{changelog_items, sound_options};
 /// Прокручиваемая страница и поле поиска: для прокрутки в начало и фокуса.
 const PAGE_ID: &str = "settings-page";
 const SEARCH_ID: &str = "settings-search";
-/// Ширина страницы, навигации (обычной и узкой) и промежуток между ними.
+/// Ширина карточек, навигации (обычной и узкой) и отступ слева в узкой.
 const PAGE_MAX: f32 = 920.0;
-const NAV_WIDTH: f32 = 280.0;
-const NAV_WIDTH_NARROW: f32 = 220.0;
-const NAV_GAP: f32 = 32.0;
-/// Место справа от меню уже этого — навигация 220, ещё уже — лента
-/// «таблеток» сверху. Считается по месту, а не по окну: при крупном масштабе
-/// и раскрытом меню навигации иначе не хватало ширины.
+const NAV_WIDTH: f32 = 312.0;
+const NAV_WIDTH_NARROW: f32 = 244.0;
+const NAV_SIDE_NARROW: f32 = 24.0;
+/// Отступ справа от поиска и «Сбросить всё»: там у списка разделов полоса
+/// прокрутки.
+const NAV_RIGHT: f32 = 10.0;
+/// Поля страницы: сверху, справа (с полосой прокрутки), снизу и слева; рядом с
+/// узкой навигацией слева меньше.
+const BODY: [f32; 4] = [30.0, 22.0, 32.0, 30.0];
+const BODY_LEFT_NARROW: f32 = 22.0;
+/// Промежутки: между карточками и под шапкой страницы.
+const CARD_GAP: f32 = 8.0;
+const HEADER_GAP: f32 = 20.0;
+/// Место справа от меню уже этого — навигация узкая, ещё уже — лента разделов
+/// сверху. Считается по месту, а не по окну: при крупном масштабе и раскрытом
+/// меню навигации иначе не хватало ширины.
 const NARROW_BELOW: f32 = 820.0;
 const RIBBON_BELOW: f32 = 640.0;
 /// Размер заголовка «Настройки» в узкой навигации: крупный в неё не влезает.
-const NARROW_TITLE: f32 = 30.0;
-/// Высота пункта навигации и кнопки «Сбросить всё».
-const NAV_ITEM: f32 = 44.0;
-/// Поля страницы в режиме ленты.
+const NARROW_TITLE: f32 = 28.0;
+/// Высота пункта навигации.
+const NAV_ITEM: f32 = 36.0;
+/// Поля страницы в режиме ленты. Шапка там не прокручивается, поэтому сверху
+/// поле меньше обычного.
 const RIBBON_SIDE: f32 = 20.0;
+const RIBBON_TOP: f32 = 18.0;
 
 /// Группа разделов в навигации.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +285,8 @@ pub struct Entry<'a> {
     pub keywords: &'static str,
     /// Готовая строка.
     pub view: Element<'a, App>,
+    /// Поля карточки у записи свои (ряды внутри доходят почти до краёв).
+    bleed: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -284,7 +301,30 @@ impl<'a> Entry<'a> {
             hint: hint.into(),
             keywords,
             view,
+            bleed: false,
         }
+    }
+
+    /// Запись сама отвечает за отступы от краёв карточки.
+    fn bleed(self) -> Self {
+        Self {
+            bleed: true,
+            ..self
+        }
+    }
+
+    /// Карточка с этой записью.
+    fn card(self) -> Element<'a, App> {
+        let pad = if self.bleed {
+            Padding::ZERO
+        } else {
+            Padding::from([controls::CARD_PAD_Y, controls::CARD_PAD_X])
+        };
+        container(self.view)
+            .padding(pad)
+            .width(Length::Fill)
+            .style(widgets::card_style)
+            .into()
     }
 
     /// Подходит ли запись под запрос (см. [`matches`]); `category` — название
@@ -298,14 +338,13 @@ impl<'a> Entry<'a> {
 }
 
 /// Всё, что нужно страницам: окно главного экрана, настройки, палитра,
-/// эквалайзер и ширина окна в единицах раскладки.
+/// эквалайзер.
 pub struct Ctx<'a> {
     pub library: &'a Library,
     pub prefs: Prefs,
     pub palette: &'a palette::State,
     pub eq: &'a EqState,
     pub eq_name: &'a eq_page::NameField,
-    pub width: f32,
     /// Физических пикселей в логическом (для аватара).
     pub pixel_scale: f32,
     /// Состояние обновления программы.
@@ -370,38 +409,57 @@ pub fn reset_prefs(
 
 // ------------------------------------------------------------------- вид
 
+/// Ширина карточек на странице, если справа от меню есть `width`.
+fn cards_width(width: f32) -> f32 {
+    let [_, right, _, left] = BODY;
+    let free = if width < RIBBON_BELOW {
+        width - 2.0 * RIBBON_SIDE
+    } else if width < NARROW_BELOW {
+        width - NAV_WIDTH_NARROW - BODY_LEFT_NARROW - right
+    } else {
+        width - NAV_WIDTH - left - right
+    };
+    free.clamp(0.0, PAGE_MAX)
+}
+
 /// Экран настроек. `width` — ширина места справа от меню в единицах
 /// раскладки.
 pub fn view<'a>(ctx: Ctx<'a>, state: &'a State, width: f32) -> Element<'a, App> {
-    let body = page(&ctx, state);
+    let body = page(&ctx, state, cards_width(width));
     if width < RIBBON_BELOW {
         return ribbon_layout(body, state);
     }
-    let nav_width = if width < NARROW_BELOW {
-        NAV_WIDTH_NARROW
-    } else {
-        NAV_WIDTH
-    };
-    let page = scroll::smooth(
-        scrollable(
-            container(body)
-                .width(Length::Fill)
-                .max_width(PAGE_MAX)
-                .padding(Padding {
-                    top: PAGE_TOP,
-                    right: PAGE_SIDE,
-                    bottom: PAGE_TOP,
-                    left: 0.0,
-                }),
-        )
-        .id(PAGE_ID)
-        .width(Length::Fill)
-        .height(Length::Fill),
+    let narrow = width < NARROW_BELOW;
+    let [top, right, bottom, left] = BODY;
+    let left = if narrow { BODY_LEFT_NARROW } else { left };
+    let page = scrolled(
+        body,
+        Padding {
+            top,
+            right,
+            bottom,
+            left,
+        },
     );
-    row![navigation(state, nav_width), page]
-        .spacing(NAV_GAP)
+    row![navigation(state, narrow), page]
         .height(Length::Fill)
         .into()
+}
+
+/// Прокручиваемая страница с полями `pad`.
+fn scrolled<'a>(body: Element<'a, App>, pad: Padding) -> Element<'a, App> {
+    scroll::smooth(
+        scrollable(
+            container(container(body).width(Length::Fill).max_width(PAGE_MAX))
+                .width(Length::Fill)
+                .padding(pad),
+        )
+        .id(PAGE_ID)
+        .direction(scroll::bar(scroll::EDGE))
+        .style(scroll::thin)
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
 }
 
 /// Узкое окно: название, поиск и лента разделов сверху, страница под ними,
@@ -412,82 +470,92 @@ fn ribbon_layout<'a>(body: Element<'a, App>, state: &'a State) -> Element<'a, Ap
         search_field(state),
         ribbon(state),
     ]
-    .spacing(12)
+    .spacing(10)
     .padding(Padding {
-        top: PAGE_TOP,
+        top: RIBBON_TOP,
         right: RIBBON_SIDE,
         bottom: 0.0,
         left: RIBBON_SIDE,
     });
-    let page = scroll::smooth(
-        scrollable(
-            container(column![body, Space::new().height(24), reset_button()])
-                .width(Length::Fill)
-                .max_width(PAGE_MAX)
-                .padding(Padding {
-                    top: 12.0,
-                    right: RIBBON_SIDE,
-                    bottom: PAGE_TOP,
-                    left: RIBBON_SIDE,
-                }),
-        )
-        .id(PAGE_ID)
-        .width(Length::Fill)
-        .height(Length::Fill),
+    let page = scrolled(
+        column![body, Space::new().height(24), reset_button()].into(),
+        Padding {
+            top: 12.0,
+            right: RIBBON_SIDE,
+            bottom: PAGE_TOP,
+            left: RIBBON_SIDE,
+        },
     );
     column![top, page].height(Length::Fill).into()
 }
 
 /// Левая колонка: название, поиск, разделы по группам и «Сбросить всё».
-fn navigation<'a>(state: &'a State, width: f32) -> Element<'a, App> {
-    let mut groups = column![].width(Length::Fill);
+fn navigation(state: &State, narrow: bool) -> Element<'_, App> {
+    let mut groups: Vec<Element<'_, App>> = Vec::new();
     let mut last = None;
+    // Подсветка ищет выбранный раздел по месту в колонке, вместе с подписями.
+    let mut target = 0;
     for category in Category::ALL {
         let group = category.group();
         if last != Some(group) {
             last = Some(group);
-            groups = groups.push(
+            groups.push(
                 container(theme::line(
-                    group.title().to_uppercase(),
+                    group.title(),
                     Style::Caption,
                     theme::text_tertiary(),
                 ))
                 .padding(Padding {
-                    top: 20.0,
-                    right: 0.0,
-                    bottom: 6.0,
-                    left: 14.0,
-                }),
+                    top: 14.0,
+                    right: 12.0,
+                    bottom: 4.0,
+                    left: 12.0,
+                })
+                .into(),
             );
         }
-        groups = groups.push(nav_item(category, state.category == category));
+        if state.category == category {
+            target = groups.len();
+        }
+        groups.push(nav_item(category, state.category == category));
     }
-    let footer = column![
-        Space::new().height(12),
-        widgets::divider(),
-        Space::new().height(12),
-        reset_button(),
-    ];
+    let groups = anim::glide(
+        column(groups).spacing(2).width(Length::Fill),
+        target,
+        theme::surface_2(),
+        Shadow::default(),
+        widgets::RADIUS_M,
+    );
     let title = theme::line("Настройки", Style::Display, theme::text_primary());
-    let title = if width < NAV_WIDTH {
-        title.size(NARROW_TITLE)
+    let (title, width, side) = if narrow {
+        (title.size(NARROW_TITLE), NAV_WIDTH_NARROW, NAV_SIDE_NARROW)
     } else {
-        title
+        (title, NAV_WIDTH, PAGE_SIDE)
+    };
+    let inset = |top: f32, bottom: f32| Padding {
+        top,
+        right: NAV_RIGHT,
+        bottom,
+        left: 0.0,
     };
     column![
         title,
-        Space::new().height(16),
-        search_field(state),
-        scroll::smooth(scrollable(groups).height(Length::Fill)),
-        footer,
+        container(search_field(state)).padding(inset(16.0, 8.0)),
+        scroll::smooth(
+            scrollable(container(groups).padding(inset(0.0, 0.0)))
+                .direction(scroll::bar(scroll::EDGE))
+                .style(scroll::thin)
+                .height(Length::Fill)
+        ),
+        container(reset_button()).padding(inset(12.0, 0.0)),
     ]
     .width(width)
     .height(Length::Fill)
     .padding(Padding {
         top: PAGE_TOP,
         right: 0.0,
-        bottom: PAGE_TOP,
-        left: PAGE_SIDE,
+        bottom: 20.0,
+        left: side,
     })
     .into()
 }
@@ -506,94 +574,101 @@ fn search_field(state: &State) -> Element<'_, App> {
     )
 }
 
-/// Пункт навигации. Выбранный — с фоном, иконкой акцента и полоской слева.
-fn nav_item<'a>(category: Category, selected: bool) -> Element<'a, App> {
-    let (icon_color, style, color) = if selected {
-        (theme::accent(), Style::BodyStrong, theme::text_primary())
-    } else {
-        (
-            theme::text_secondary(),
-            Style::Body,
-            theme::text_secondary(),
-        )
-    };
-    let content = row![
-        icon(category.icon(), 18.0, icon_color),
-        theme::line(category.title(), style, color),
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
-    let item = button(container(content).center_y(Length::Fill))
-        .width(Length::Fill)
-        .height(NAV_ITEM)
-        .padding([0, 14])
-        .style(move |_, status| button::Style {
-            background: match (selected, status) {
-                (true, _) => Some(theme::surface_2().into()),
-                (false, button::Status::Hovered | button::Status::Pressed) => {
-                    Some(theme::surface_1().into())
-                }
-                _ => None,
-            },
-            border: Border::default().rounded(12),
-            ..button::Style::default()
-        })
-        .on_press(App::Settings(Msg::Open(category)));
-    if !selected {
-        return item.into();
-    }
-    let mark = container(widgets::block(3, 20, theme::accent(), 2.0))
-        .height(NAV_ITEM)
-        .center_y(NAV_ITEM);
-    stack![item, mark].width(Length::Fill).into()
-}
-
-/// Лента разделов для узкого окна: «таблетки» с горизонтальной прокруткой.
-fn ribbon(state: &State) -> Element<'_, App> {
-    let pills = row(Category::ALL.into_iter().map(|category| {
-        let selected = state.category == category;
-        let (icon_color, color) = if selected {
-            (theme::accent(), theme::text_primary())
+/// Значок и название раздела; подсветку под выбранным рисует [`anim::glide`].
+fn nav_label<'a>(category: Category, selected: bool, glyph: f32) -> Element<'a, App> {
+    let make = |hovered: bool| -> Element<'a, App> {
+        let (icon_color, style, color) = if selected {
+            (
+                theme::accent_text(),
+                Style::BodyStrong,
+                theme::text_primary(),
+            )
+        } else if hovered {
+            (
+                theme::text_primary(),
+                Style::BodyMedium,
+                theme::text_primary(),
+            )
         } else {
-            (theme::text_secondary(), theme::text_secondary())
+            (
+                theme::text_secondary(),
+                Style::BodyMedium,
+                theme::text_secondary(),
+            )
         };
-        button(
+        container(
             row![
-                icon(category.icon(), 16.0, icon_color),
-                theme::line(category.title(), Style::BodyStrong, color),
+                icon(category.icon(), glyph, icon_color),
+                theme::line(category.title(), style, color),
             ]
-            .spacing(8)
+            .spacing(if glyph < 18.0 { 8 } else { 12 })
             .align_y(Alignment::Center),
         )
-        .padding([10, 16])
-        .style(move |_, status| button::Style {
-            background: Some(
-                match (selected, status) {
-                    (true, _) => theme::surface_3(),
-                    (false, button::Status::Hovered | button::Status::Pressed) => {
-                        theme::surface_2()
-                    }
-                    _ => theme::surface_1(),
-                }
-                .into(),
-            ),
-            border: Border::default().rounded(widgets::ROUND),
-            ..button::Style::default()
-        })
+        .height(NAV_ITEM)
+        .center_y(NAV_ITEM)
+        .padding([0, 12])
+        .into()
+    };
+    anim::swap(make(false), make(true))
+}
+
+/// Пункт навигации.
+fn nav_item<'a>(category: Category, selected: bool) -> Element<'a, App> {
+    button(container(nav_label(category, selected, 18.0)).width(Length::Fill))
+        .width(Length::Fill)
+        .height(NAV_ITEM)
+        .padding(0)
+        .style(nav_style)
         .on_press(App::Settings(Msg::Open(category)))
         .into()
+}
+
+fn nav_style(_: &iced::Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: match status {
+            button::Status::Pressed => Some(theme::tint(widgets::TINT).into()),
+            _ => None,
+        },
+        border: Border::default().rounded(widgets::RADIUS_M),
+        ..button::Style::default()
+    }
+}
+
+/// Лента разделов для узкого окна: те же пункты в ряд с горизонтальной
+/// прокруткой.
+fn ribbon(state: &State) -> Element<'_, App> {
+    let target = Category::ALL
+        .iter()
+        .position(|category| *category == state.category)
+        .unwrap_or_default();
+    let items = row(Category::ALL.into_iter().map(|category| {
+        button(nav_label(category, state.category == category, 16.0))
+            .height(NAV_ITEM)
+            .padding(0)
+            .style(nav_style)
+            .on_press(App::Settings(Msg::Open(category)))
+            .into()
     }))
-    .spacing(8);
-    scrollable(container(pills).padding(Padding::default().bottom(8)))
+    .spacing(4);
+    let items = anim::glide(
+        items,
+        target,
+        theme::surface_2(),
+        Shadow::default(),
+        widgets::RADIUS_M,
+    );
+    scrollable(container(items).padding(Padding::default().bottom(8)))
         .direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::new().width(4).scroller_width(4),
         ))
+        .style(scroll::thin)
         .into()
 }
 
-/// «Сбросить всё»: рамка и текст цвета ошибки, диалог подтверждения.
+/// «Сбросить всё»: тихая кнопка с текстом цвета ошибки, дальше — диалог
+/// подтверждения.
 fn reset_button<'a>() -> Element<'a, App> {
-    button(
+    let button = button(
         container(theme::line(
             "Сбросить всё",
             Style::BodyStrong,
@@ -602,55 +677,47 @@ fn reset_button<'a>() -> Element<'a, App> {
         .center(Length::Fill),
     )
     .width(Length::Fill)
-    .height(NAV_ITEM)
+    .height(40)
     .padding(0)
-    .style(|_, status| button::Style {
-        background: match status {
-            button::Status::Hovered | button::Status::Pressed => Some(theme::error_soft().into()),
-            _ => None,
-        },
-        border: Border {
-            color: theme::error(),
-            width: 1.0,
-            radius: 12.0.into(),
-        },
-        ..button::Style::default()
-    })
-    .on_press(App::OpenDialog(Dialog::ConfirmResetSettings))
+    .style(nav_style)
+    .on_press(App::OpenDialog(Dialog::ConfirmResetSettings));
+    anim::hover_fill(
+        button,
+        theme::tint(widgets::TINT),
+        theme::tint(widgets::TINT_HOVER),
+        widgets::RADIUS_M,
+    )
     .into()
 }
 
-/// Страница: раздел или, при запросе, найденные записи всех разделов.
-fn page<'a>(ctx: &Ctx<'a>, state: &'a State) -> Element<'a, App> {
+/// Страница: раздел или, при запросе, найденные записи всех разделов. `room` —
+/// ширина карточек.
+fn page<'a>(ctx: &Ctx<'a>, state: &'a State, room: f32) -> Element<'a, App> {
     if is_searching(&state.query) {
-        return search_results(ctx, &state.query);
+        return search_results(ctx, &state.query, room);
     }
     let category = state.category;
     column![
         controls::header(category.title(), category.summary()),
-        with_dividers(pages::entries(category, ctx)),
+        cards(pages::entries(category, ctx, room)),
     ]
+    .spacing(HEADER_GAP)
     .into()
 }
 
-/// Строки одна под другой, между ними разделители.
-fn with_dividers<'a>(entries: Vec<Entry<'a>>) -> Element<'a, App> {
-    let mut rows = column![];
-    for (index, entry) in entries.into_iter().enumerate() {
-        if index > 0 {
-            rows = rows.push(widgets::divider());
-        }
-        rows = rows.push(entry.view);
-    }
-    rows.into()
+/// Записи одна под другой, каждая в своей карточке.
+fn cards<'a>(entries: Vec<Entry<'a>>) -> Element<'a, App> {
+    column(entries.into_iter().map(Entry::card))
+        .spacing(CARD_GAP)
+        .into()
 }
 
 /// Найденные записи, сгруппированные по разделам; название раздела — ссылка.
-fn search_results<'a>(ctx: &Ctx<'a>, query: &str) -> Element<'a, App> {
-    let mut found = column![];
+fn search_results<'a>(ctx: &Ctx<'a>, query: &str, room: f32) -> Element<'a, App> {
+    let mut found = column![].spacing(HEADER_GAP);
     let mut count = 0usize;
     for category in Category::ALL {
-        let entries: Vec<Entry<'a>> = pages::entries(category, ctx)
+        let entries: Vec<Entry<'a>> = pages::entries(category, ctx, room)
             .into_iter()
             .filter(|entry| entry.found_by(query, category))
             .collect();
@@ -658,23 +725,17 @@ fn search_results<'a>(ctx: &Ctx<'a>, query: &str) -> Element<'a, App> {
             continue;
         }
         count += entries.len();
-        let heading = button(theme::line(
-            category.title(),
-            Style::Headline,
-            theme::text_primary(),
-        ))
-        .padding(Padding::default().top(24).bottom(4))
-        .style(|_, status| button::Style {
-            text_color: if status == button::Status::Hovered {
-                theme::accent_hover()
-            } else {
-                theme::text_primary()
-            },
-            ..button::Style::default()
-        })
-        .on_press(App::Settings(Msg::Open(category)));
-        found = found.push(heading).push(widgets::divider());
-        found = found.push(with_dividers(entries));
+        let heading = |color: iced::Color| {
+            button(theme::line(category.title(), Style::Headline, color))
+                .padding(0)
+                .style(|_, _| button::Style::default())
+                .on_press(App::Settings(Msg::Open(category)))
+        };
+        let heading = anim::swap(
+            heading(theme::text_primary()),
+            heading(theme::accent_text()),
+        );
+        found = found.push(column![heading, cards(entries)].spacing(10));
     }
     if count == 0 {
         return container(
@@ -746,6 +807,17 @@ mod tests {
             "плагины статус",
             &["Показывать статус", "", "", found]
         ));
+    }
+
+    #[test]
+    fn cards_take_what_navigation_leaves() {
+        // Окно 1280 с меню, окно 960, лента при открытой очереди.
+        assert_eq!(cards_width(1040.0), 676.0);
+        assert_eq!(cards_width(720.0), 432.0);
+        assert_eq!(cards_width(352.0), 312.0);
+        // Широкое окно: карточки не растягиваются; без места — не минус.
+        assert_eq!(cards_width(2200.0), PAGE_MAX);
+        assert_eq!(cards_width(0.0), 0.0);
     }
 
     #[test]

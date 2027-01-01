@@ -360,7 +360,7 @@ impl Widget<App, Theme, iced::Renderer> for Bands<'_> {
                 TRACK_WIDTH,
                 span.bottom - span.top,
                 TRACK_WIDTH / 2.0,
-                theme::surface_3(),
+                theme::surface_4(),
             );
             let y = span.y_of(*gain);
             let (from, to) = if y < span.middle() {

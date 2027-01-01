@@ -19,11 +19,11 @@
 | `src/download` | Скачивание в файл: загрузка с повторами и запись через `.part` (`mod`), имя файла (`name`), очередь «по два» (`queue`), FLAC из mp4 (`flac`), теги (`tags`). Окно — `src/ui/library/downloads.rs` |
 | `src/storage` | Каталоги, `config.toml`, токен в хранилище паролей |
 | `src/instance.rs`, `src/tray.rs`, `src/autostart.rs` | Один экземпляр (блокировка файла и канал «показать»), значок в трее с меню, автозапуск вместе с системой |
-| `src/ui/settings` | Экран «Настройки»: каркас, навигация и поиск (`mod`), элементы управления (`controls`), страницы (`pages`), страница эквалайзера и её логика (`eq_page`), виджет полос (`eq_bands`) |
-| `src/ui` | Окно на iced: экраны входа и подписки (`gate`), главное окно и полноэкранный плеер (`library`), страницы и поиск (`library/pages`, `library/browse`), очередь (`queue`), обложки и размытый фон (`covers`), анимации (`anim`), спектр (`visualizer`), текст песни (`library/lyrics`, прокрутка в `lyrics_view`), тема, иконки, общие виджеты |
+| `src/ui/settings` | Экран «Настройки»: каркас, навигация и поиск (`mod`), элементы управления (`controls`, строка карточки `pair`, переключатель `toggle`), страницы (`pages`), страница эквалайзера и её логика (`eq_page`), виджет полос (`eq_bands`) |
+| `src/ui` | Окно на iced: экраны входа и подписки (`gate`), главное окно и полноэкранный плеер (`library`), страницы и поиск (`library/pages`, `library/browse`), очередь (`queue`), обложки и размытый фон (`covers`), анимации (`anim`), дорожка трека (`rail`), спектр (`visualizer`), текст песни (`library/lyrics`, прокрутка в `lyrics_view`), тема, иконки, общие виджеты |
 | `src/ui/deck`, `src/ui/library/deck.rs` | Плеер без окна для плагина Steam Deck (команда `deck`): типы сообщений (`proto`), состояния и переходы (`core`), stdin, сигналы и фоновые работы (`mod`); `library/deck.rs` переводит состояние библиотеки в сообщения панели, а команды — в сообщения библиотеки |
 | `docs/api` | Спецификации API: эндпоинты, поля ответов, протокол «Слушать вместе» |
-| `assets/fonts` | Шрифт Inter (SIL OFL 1.1), урезан до нужных символов (`assets/fonts/SUBSET.md`), встроен в бинарник |
+| `assets/fonts` | Шрифты Inter и Inter Display (SIL OFL 1.1), урезаны до нужных символов (`assets/fonts/SUBSET.md`), встроены в бинарник |
 | `assets/icons` | Иконки Lucide (ISC, `LICENSE-lucide.txt`) и свои в том же стиле, встроены в бинарник |
 | `assets/app` | Иконка приложения: исходник SVG, PNG для окна и Linux, ICO для exe, скрипт `make_icon.py` |
 | `build.rs` | Вшивает иконку и сведения о версии в `Plastinka.exe` (Windows) |
