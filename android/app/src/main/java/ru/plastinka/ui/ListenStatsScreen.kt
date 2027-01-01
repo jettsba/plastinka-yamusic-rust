@@ -13,6 +13,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -20,9 +21,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,10 +38,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -124,31 +135,7 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
             !snapshot.loaded -> Note("Загружаем статистику…")
             else -> {
                 val data = snapshot.view(now, todayLocal(), shown)
-                Column(
-                    Modifier.padding(horizontal = PAGE_INSET),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PairRow(
-                        { StatCard("Сегодня", formatLong(data.totals.day), it) },
-                        { StatCard("За неделю", formatLong(data.totals.week), it) },
-                    )
-                    PairRow(
-                        { StatCard("За месяц", formatLong(data.totals.month), it) },
-                        { StatCard("За год", formatLong(data.totals.year), it) },
-                    )
-                    PairRow(
-                        { StatCard("Всего", formatLong(data.totals.total), it) },
-                        { StatCard("Эта сессия", formatLong(data.session), it) },
-                    )
-                    PairRow(
-                        { StatCard("Прошлая сессия", formatLong(data.previous), it) },
-                        {},
-                    )
-                    PairRow(
-                        { StatCard("Серия дней подряд", daysText(data.streak), it, flameDays = data.streak) },
-                        { StatCard("Рекорд", daysText(data.best), it, flameDays = data.best) },
-                    )
-                }
+                StatCards(data)
                 SectionTitle("Карта прослушиваний")
                 ListenHeatmapCard(shown.days, todayLocal())
                 SectionTitle("Эта неделя")
@@ -267,10 +254,97 @@ private fun Note(text: String) {
     PlText(text, PlType.body, Pl.text2, Modifier.padding(horizontal = PAGE_INSET))
 }
 
-/** Две карточки в ряд поровну; пустая вторая — просто пустое место. */
+private val CARD_GAP = 8.dp
+private val CARD_PAD = 14.dp
+
+/** Число на карточке: цифры одной ширины, чтобы идущие секунды не сдвигали строку. */
+private val VALUE_STYLE = PlType.title.copy(fontFeatureSettings = "tnum")
+private val UNITS = Regex(""" \p{L}+""")
+
+/** Стили подписи и числа: одни на все карточки. */
+private class CardStyles(val label: TextStyle, val value: TextStyle)
+
+/**
+ * Карточки времени: периоды и сессии парами, «Всего» строкой во всю ширину, ниже серия и
+ * рекорд. Каждое число стоит в одну строку, поэтому карточки в ряду одной высоты.
+ */
+@Composable
+private fun StatCards(data: StatsView) {
+    val totals = data.totals
+    BoxWithConstraints(Modifier.padding(horizontal = PAGE_INSET)) {
+        val room = (maxWidth - CARD_GAP) / 2 - CARD_PAD * 2
+        val times = listOf(totals.day, totals.week, totals.month, totals.year, totals.total, data.session, data.previous)
+        // Цифры одной ширины, важна только длина: каждую секунду заново не меряем.
+        val longest = times.map(::formatLong).maxBy { it.length }.replace(Regex("""\d"""), "0")
+        val styles = CardStyles(
+            label = PlType.secondary.scaled(rememberFit(AnnotatedString("Прошлая сессия"), PlType.secondary, room)),
+            value = VALUE_STYLE.scaled(rememberFit(valueText(longest), VALUE_STYLE, room)),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(CARD_GAP)) {
+            PairRow(
+                { StatCard("Сегодня", formatLong(totals.day), styles, it) },
+                { StatCard("За неделю", formatLong(totals.week), styles, it) },
+            )
+            PairRow(
+                { StatCard("За месяц", formatLong(totals.month), styles, it) },
+                { StatCard("За год", formatLong(totals.year), styles, it) },
+            )
+            Row(
+                Modifier.fillMaxWidth().island(Pl.surface2, Radius.card).padding(CARD_PAD),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlText("Всего", styles.label, Pl.text2, Modifier.weight(1f), maxLines = 1)
+                StatValue(formatLong(totals.total), styles)
+            }
+            PairRow(
+                { StatCard("Эта сессия", formatLong(data.session), styles, it) },
+                { StatCard("Прошлая сессия", formatLong(data.previous), styles, it) },
+            )
+            PairRow(
+                { StatCard("Серия", daysText(data.streak), styles, it, flameDays = data.streak) },
+                { StatCard("Рекорд", daysText(data.best), styles, it, flameDays = data.best) },
+            )
+        }
+    }
+}
+
+/**
+ * Во сколько раз уменьшить [style], чтобы [widest] — самая длинная из подписей или чисел — встала
+ * в строку шириной [room]. Размер у всех карточек общий: разный в соседних выглядит ошибкой.
+ */
+@Composable
+private fun rememberFit(widest: AnnotatedString, style: TextStyle, room: Dp): Float {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(widest, style, room, measurer, density) {
+        val width = measurer.measure(widest, style, maxLines = 1).size.width
+        fitScale(width.toFloat(), with(density) { room.toPx() })
+    }
+}
+
+/** Множитель кегля: текст шириной [width] встаёт в [room] с запасом на округление. */
+internal fun fitScale(width: Float, room: Float): Float =
+    if (width <= room || width <= 0f) 1f else (room / width * 0.99f).coerceIn(0.6f, 1f)
+
+private fun TextStyle.scaled(factor: Float): TextStyle = if (factor == 1f) this else copy(fontSize = fontSize * factor)
+
+/**
+ * «05 ч 49 м 07 с», «7 дней»: цифры крупно, единицы мельче и цветом [units]. Пробел перед единицей
+ * вдвое уже, чем после неё: число читается вместе со своей единицей.
+ */
+private fun valueText(text: String, units: Color = Color.Unspecified): AnnotatedString = buildAnnotatedString {
+    append(text)
+    for (unit in UNITS.findAll(text)) {
+        val word = unit.range.first + 1
+        addStyle(SpanStyle(fontSize = 0.5.em), word - 1, word)
+        addStyle(SpanStyle(color = units, fontSize = 0.7.em, fontWeight = FontWeight.Normal), word, unit.range.last + 1)
+    }
+}
+
+/** Две карточки или кнопки в ряд поровну. */
 @Composable
 private fun PairRow(first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CARD_GAP)) {
         first(Modifier.weight(1f))
         second(Modifier.weight(1f))
     }
@@ -278,22 +352,34 @@ private fun PairRow(first: @Composable (Modifier) -> Unit, second: @Composable (
 
 /** Карточка: подпись и значение; [flameDays] — огонёк серии слева от значения. */
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier, flameDays: Long? = null) {
+private fun StatCard(
+    label: String,
+    value: String,
+    styles: CardStyles,
+    modifier: Modifier,
+    flameDays: Long? = null,
+) {
     Column(
         modifier
             .island(Pl.surface2, Radius.card)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(CARD_PAD),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        PlText(label, PlType.secondary, Pl.text2)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PlText(label, styles.label, Pl.text2, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             if (flameDays != null) {
                 val c = flame(flameDays).color
-                PlIcon(R.drawable.ic_flame, 22.dp, Color(c.r, c.g, c.b))
+                // У значка свои поля: сдвиг ставит огонёк ровно под подпись.
+                PlIcon(R.drawable.ic_flame, 22.dp, Color(c.r, c.g, c.b), Modifier.offset(x = (-3.5).dp))
             }
-            PlText(value, PlType.title)
+            StatValue(value, styles)
         }
     }
+}
+
+@Composable
+private fun StatValue(text: String, styles: CardStyles) {
+    Text(valueText(text, Pl.text2), color = Pl.text, style = styles.value, maxLines = 1, softWrap = false)
 }
 
 /** Неделя Пн–Вс: день, дата, полоска и время; сегодняшний день выделен, будущие приглушены. */
@@ -332,8 +418,8 @@ private fun WeekCard(data: StatsView) {
                 )
                 PlText(
                     String.format(java.util.Locale.ROOT, "%02d.%02d", date.dayOfMonth, date.monthValue),
-                    PlType.caption,
-                    Pl.text3,
+                    PlType.caption.copy(fontFeatureSettings = "tnum"),
+                    if (future) Pl.textDisabled else Pl.text3,
                     Modifier.width(44.dp),
                 )
                 Box(Modifier.weight(1f).height(6.dp).background(Pl.tint(0.14f), CircleShape)) {
@@ -349,7 +435,7 @@ private fun WeekCard(data: StatsView) {
                 }
                 PlText(
                     formatShort(secs, false),
-                    if (today) PlType.secondaryStrong else PlType.secondary,
+                    (if (today) PlType.secondaryStrong else PlType.secondary).copy(fontFeatureSettings = "tnum"),
                     textColor,
                     Modifier.width(64.dp),
                     textAlign = androidx.compose.ui.text.style.TextAlign.End,

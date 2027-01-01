@@ -125,11 +125,24 @@ fun heatDuration(secs: Long): String {
 /** Итог над картой: «За 2026 год: …». */
 fun heatSummary(year: Int, total: Long): String = "За $year год: ${heatDuration(total)}"
 
+/** «12 ноября 2026, чт». */
+fun heatDate(date: LocalDate): String {
+    val month = MONTH_GENITIVE.getOrElse(date.monthValue - 1) { "" }
+    val weekday = WEEKDAY_SHORT.getOrElse(date.dayOfWeek.value - 1) { "" }
+    return "${date.dayOfMonth} $month ${date.year}, $weekday"
+}
+
 /** Строка сведений о выбранном дне; без выбора — подсказка. */
 fun heatDayInfo(date: LocalDate?, secs: Long): String {
     if (date == null) return "Нажмите на день"
-    val month = MONTH_GENITIVE.getOrElse(date.monthValue - 1) { "" }
-    val weekday = WEEKDAY_SHORT.getOrElse(date.dayOfWeek.value - 1) { "" }
-    val text = if (secs > 0) heatDuration(secs) else "нет прослушиваний"
-    return "${date.dayOfMonth} $month ${date.year}, $weekday: $text"
+    return "${heatDate(date)}: ${if (secs > 0) heatDuration(secs) else "нет прослушиваний"}"
+}
+
+/**
+ * Сколько столбцов показать в ширине [room] и с каким шагом, если клетка около [cell], а зазор
+ * [gap]: столбцы встают целиком, правый край не режет клетку пополам.
+ */
+fun heatFit(room: Float, cell: Float, gap: Float, columns: Int): Pair<Int, Float> {
+    val shown = Math.round((room + gap) / (cell + gap)).coerceIn(1, columns.coerceAtLeast(1))
+    return shown to (room + gap) / shown
 }

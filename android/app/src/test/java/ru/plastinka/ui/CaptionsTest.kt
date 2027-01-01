@@ -17,6 +17,15 @@ class CaptionsTest {
         PlaylistCard(1, 2, "П", null, count, note = note, ownerName = owner)
 
     @Test
+    fun longTimeShrinksToOneLine() {
+        assertEquals(1f, fitScale(120f, 138f), 0f)
+        assertEquals(1f, fitScale(0f, 138f), 0f)
+        assertEquals(0.89f, fitScale(200f, 180f), 0.01f)
+        // Мельче 60 % не делаем: нечитаемо.
+        assertEquals(0.6f, fitScale(500f, 100f), 0f)
+    }
+
+    @Test
     fun pluralForms() {
         assertEquals("1 альбом", albumsCount(1))
         assertEquals("2 альбома", albumsCount(2))

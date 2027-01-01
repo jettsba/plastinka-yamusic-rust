@@ -6,11 +6,11 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,20 +34,28 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.withFrameNanos
 import java.time.LocalDate
+import kotlin.math.roundToInt
 import ru.plastinka.data.HEAT_ROW_LABELS
+import ru.plastinka.data.HeatGrid
+import ru.plastinka.data.heatDate
 import ru.plastinka.data.heatDayInfo
+import ru.plastinka.data.heatDuration
+import ru.plastinka.data.heatFit
 import ru.plastinka.data.heatGrid
 import ru.plastinka.data.heatSummary
 import ru.plastinka.data.heatYears
 
+/** Клетка на шкале; на карте она чуть больше или меньше, чтобы столбцы встали целиком. */
 private val CELL = 11.dp
 private val GAP = 3.dp
 private val CORNER = 3.dp
+private val ROW_LABELS_WIDTH = 24.dp
 
 /** Цвета уровней 0..4: нейтральный (на карточке surface2) и акцент с альфой 0,25 / 0,5 / 0,75 / 1. */
 @Composable
@@ -64,8 +71,8 @@ private fun heatColors(): List<Color> {
 }
 
 /**
- * Карточка «Карта прослушиваний»: итог за год, кнопки годов (если лет больше
- * одного), карта в горизонтальной прокрутке, сведения о выбранном дне и легенда.
+ * Карточка «Карта прослушиваний»: слева итог года или выбранного дня, справа кнопки
+ * годов (если лет больше одного), ниже карта в горизонтальной прокрутке и шкала цветов.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -85,43 +92,49 @@ fun ListenHeatmapCard(days: Map<LocalDate, Long>, today: LocalDate) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Итог и годы в одной строке; не влезли — годы переносятся ниже.
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // С кнопками годов (36 dp) итог стоит по их центру.
-            Box(Modifier.height(if (years.size > 1) 36.dp else 20.dp), contentAlignment = Alignment.CenterStart) {
-                PlText(heatSummary(year, grid.total), PlType.bodyStrong)
+        val cell = grid.cells.firstOrNull { it.date == selected && !it.future }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val spoken = if (cell != null) heatDayInfo(cell.date, cell.secs) else heatSummary(year, grid.total)
+            Column(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+                PlText(heatDuration(cell?.secs ?: grid.total), PlType.bodyStrong, maxLines = 1)
+                PlText(if (cell != null) heatDate(cell.date) else "за $year год", PlType.caption, Pl.text3, maxLines = 1)
             }
+            // Годы справа в том же ряду; много лет — ряд прокручивается.
             if (years.size > 1) {
-                for (item in years) {
-                    Choice(item.toString(), selected = item == year, onClick = {
-                        chosen = item
-                        selected = null
-                    })
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (item in years) {
+                            Choice(item.toString(), selected = item == year, onClick = {
+                                chosen = item
+                                selected = null
+                            })
+                        }
+                    }
                 }
             }
         }
-        HeatMap(grid, colors, selected, year, today) { selected = it }
-        val cell = grid.cells.firstOrNull { it.date == selected && !it.future }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PlText(
-                heatDayInfo(cell?.date, cell?.secs ?: 0L),
-                PlType.secondary,
-                Pl.text2,
-                Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            PlText("Меньше", PlType.caption, Pl.text3)
-            Spacer(Modifier.width(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-                for (color in colors) {
-                    Box(Modifier.size(CELL).clip(RoundedCornerShape(CORNER)).background(color))
+        // Второе нажатие на тот же день возвращает итог года.
+        HeatMap(grid, colors, selected, year, today) { selected = it.takeIf { day -> day != selected } }
+        // Не влезли рядом (узкий экран) — шкала целиком уходит на строку ниже.
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PlText(heatDayInfo(null, 0L), PlType.secondary, Pl.text2, Modifier.align(Alignment.CenterVertically), maxLines = 1)
+            Row(
+                Modifier.align(Alignment.CenterVertically),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlText("Меньше", PlType.caption, Pl.text3, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
+                    for (color in colors) {
+                        Box(Modifier.size(CELL).clip(RoundedCornerShape(CORNER)).background(color))
+                    }
                 }
+                PlText("Больше", PlType.caption, Pl.text3, maxLines = 1)
             }
-            Spacer(Modifier.width(4.dp))
-            PlText("Больше", PlType.caption, Pl.text3)
         }
     }
 }
@@ -129,7 +142,7 @@ fun ListenHeatmapCard(days: Map<LocalDate, Long>, today: LocalDate) {
 /** Подписи строк слева (не прокручиваются) и прокручиваемая карта: подписи месяцев и клетки. */
 @Composable
 private fun HeatMap(
-    grid: ru.plastinka.data.HeatGrid,
+    grid: HeatGrid,
     colors: List<Color>,
     selected: LocalDate?,
     year: Int,
@@ -137,66 +150,58 @@ private fun HeatMap(
     onSelect: (LocalDate) -> Unit,
 ) {
     val scroll = rememberScrollState()
-    var viewport by remember { mutableIntStateOf(0) }
-    val pitch = CELL + GAP
-    val pitchPx = with(LocalDensity.current) { pitch.toPx() }
-    // Текущий год: столбец сегодняшнего дня виден у правого края с запасом в 2 столбца;
-    // прошлые годы — к концу. Ждём кадр, пока карта разложится.
-    LaunchedEffect(year, grid.columns, viewport) {
-        if (viewport == 0) return@LaunchedEffect
-        withFrameNanos { }
-        val todayCol = grid.cells.firstOrNull { it.date == today }?.col
-        val target = if (todayCol != null) {
-            ((todayCol + 3) * pitchPx - viewport).toInt().coerceIn(0, scroll.maxValue)
-        } else {
-            scroll.maxValue
-        }
-        scroll.scrollTo(target)
-    }
-    val labelHeight = 14.dp
+    val line = with(LocalDensity.current) { PlType.caption.lineHeight.toDp() }
     val outline = Pl.text
     val futureColor = Pl.surface4.copy(alpha = 0.4f)
     val byPlace = remember(grid) { grid.cells.associateBy { it.col * 7 + it.row } }
-    Row {
-        Box(Modifier.padding(top = labelHeight + 2.dp).width(24.dp).height(pitch * 7 - GAP)) {
-            for ((row, text) in HEAT_ROW_LABELS) {
-                PlText(text, PlType.caption, Pl.text3, Modifier.offset(y = pitch * row - 3.dp), maxLines = 1)
-            }
+    BoxWithConstraints {
+        val (shown, step) = heatFit((maxWidth - ROW_LABELS_WIDTH).value, CELL.value, GAP.value, grid.columns)
+        val pitch = step.dp
+        val side = pitch - GAP
+        val gridWidth = pitch * grid.columns - GAP
+        val pitchPx = with(LocalDensity.current) { pitch.toPx() }
+        // Текущий год: столбец сегодняшнего дня виден у правого края с запасом в 2 столбца;
+        // прошлые годы — к концу. Ждём кадр, пока карта разложится.
+        LaunchedEffect(year, grid.columns, shown, pitchPx) {
+            withFrameNanos { }
+            val todayCol = grid.cells.firstOrNull { it.date == today }?.col
+            val target = if (todayCol != null) ((todayCol + 3 - shown) * pitchPx).roundToInt() else scroll.maxValue
+            scroll.scrollTo(target.coerceIn(0, scroll.maxValue))
         }
-        Column(
-            Modifier
-                .weight(1f)
-                .onSizeChanged { viewport = it.width }
-                .horizontalScroll(scroll),
-        ) {
-            Box(Modifier.height(labelHeight).width(pitch * grid.columns)) {
-                for (label in grid.labels) {
-                    PlText(label.text, PlType.caption, Pl.text3, Modifier.offset(x = pitch * label.col), maxLines = 1)
+        Row {
+            Box(Modifier.padding(top = line).width(ROW_LABELS_WIDTH).height(pitch * 7 - GAP)) {
+                for ((row, text) in HEAT_ROW_LABELS) {
+                    // Подпись по центру своей строки клеток.
+                    PlText(text, PlType.caption, Pl.text3, Modifier.offset(y = pitch * row + (side - line) / 2), maxLines = 1)
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            Canvas(
-                Modifier
-                    .width((pitch * grid.columns - GAP).coerceAtLeast(0.dp))
-                    .height(pitch * 7 - GAP)
-                    .pointerInput(grid) {
-                        detectTapGestures { tap ->
-                            val step = pitch.toPx()
-                            val col = (tap.x / step).toInt()
-                            val row = (tap.y / step).toInt()
-                            byPlace[col * 7 + row]?.takeIf { !it.future }?.let { onSelect(it.date) }
+            Column(Modifier.weight(1f).horizontalScroll(scroll)) {
+                Box(Modifier.height(line).width(gridWidth)) {
+                    for (label in grid.labels) {
+                        PlText(label.text, PlType.caption, Pl.text3, Modifier.offset(x = pitch * label.col), maxLines = 1)
+                    }
+                }
+                Canvas(
+                    Modifier
+                        .width(gridWidth)
+                        .height(pitch * 7 - GAP)
+                        .pointerInput(byPlace, pitch) {
+                            detectTapGestures { tap ->
+                                val col = (tap.x / pitchPx).toInt()
+                                val row = (tap.y / pitchPx).toInt()
+                                byPlace[col * 7 + row]?.takeIf { !it.future }?.let { onSelect(it.date) }
+                            }
+                        },
+                ) {
+                    val cellSize = Size(side.toPx(), side.toPx())
+                    val radius = CornerRadius(CORNER.toPx())
+                    for (cell in grid.cells) {
+                        val topLeft = Offset(cell.col * pitchPx, cell.row * pitchPx)
+                        val color = if (cell.future) futureColor else colors.getOrElse(cell.level) { colors.first() }
+                        drawRoundRect(color, topLeft, cellSize, radius)
+                        if (cell.date == selected) {
+                            drawRoundRect(outline, topLeft, cellSize, radius, style = Stroke(1.5.dp.toPx()))
                         }
-                    },
-            ) {
-                val step = pitch.toPx()
-                val side = CELL.toPx()
-                val radius = CornerRadius(CORNER.toPx())
-                for (cell in grid.cells) {
-                    val topLeft = Offset(cell.col * step, cell.row * step)
-                    val color = if (cell.future) futureColor else colors.getOrElse(cell.level) { colors.first() }
-                    drawRoundRect(color, topLeft, Size(side, side), radius)
-                    if (cell.date == selected) {
-                        drawRoundRect(outline, topLeft, Size(side, side), radius, style = Stroke(1.5.dp.toPx()))
                     }
                 }
             }

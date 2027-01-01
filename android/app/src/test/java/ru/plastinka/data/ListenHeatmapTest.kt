@@ -111,5 +111,22 @@ class ListenHeatmapTest {
         assertEquals("12 ноября 2026, чт: 1 ч 20 мин", heatDayInfo(today, 4800))
         assertEquals("12 ноября 2026, чт: нет прослушиваний", heatDayInfo(today, 0))
         assertEquals("Нажмите на день", heatDayInfo(null, 0))
+        assertEquals("12 ноября 2026, чт", heatDate(today))
+    }
+
+    @Test
+    fun columnsFitTheWidthWithoutACutCell() {
+        // Телефоны 360, 384 и 411 dp: ширина карты без полей и подписей строк.
+        for (room in listOf(260f, 284f, 311f)) {
+            val (shown, step) = heatFit(room, 11f, 3f, 53)
+            assertEquals(room, shown * step - 3f, 0.01f)
+            assertEquals(14f, step, 0.5f)
+        }
+        // Планшет: весь год помещается и занимает всю ширину.
+        val (shown, step) = heatFit(1000f, 11f, 3f, 53)
+        assertEquals(53, shown)
+        assertEquals(1000f, shown * step - 3f, 0.01f)
+        // Меньше клетки места не бывает, но на ноль не делим.
+        assertEquals(1, heatFit(0f, 11f, 3f, 53).first)
     }
 }
