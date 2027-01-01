@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -223,26 +224,32 @@ fun ListenStatsScreen(onBack: () -> Unit, devices: (@Composable ColumnScope.() -
  * Серия та же, что на экране «Статистика» ([shownStats]); обновляется из потоков.
  */
 @Composable
-fun HeaderStreak(onOpen: (() -> Unit)?) {
+fun HeaderStreak(
+    fill: Color = Pl.surface3,
+    /** Зазор после огонька; 0 — зазоры даёт сам ряд. */
+    trailingGap: Dp = 8.dp,
+    // Последним: вызывающий может передать его лямбдой после скобок.
+    onOpen: (() -> Unit)?,
+) {
     val snapshot by ListenTimeHolder.state.collectAsStateWithLifecycle()
     val sync by DeviceSyncHolder.ui.collectAsStateWithLifecycle()
     if (onOpen == null || !Prefs.listenTime || !Prefs.listenStreak || !snapshot.loaded) return
     val days = remember(snapshot.rev, sync.others, Prefs.listenSync, Prefs.syncDeviceId) {
         shownStats(snapshot.stats, true, Prefs.listenSync, Prefs.syncDeviceId, sync.others).streak.count
     }
-    StreakChip(days, onOpen)
-    Spacer(Modifier.width(8.dp))
+    StreakChip(days, onOpen, fill)
+    if (trailingGap > 0.dp) Spacer(Modifier.width(trailingGap))
 }
 
 /** Кнопка 36 dp: огонёк цвета серии и число дней; нулевая серия — серый огонёк. */
 @Composable
-fun StreakChip(days: Long, onClick: () -> Unit) {
+fun StreakChip(days: Long, onClick: () -> Unit, fill: Color = Pl.surface3) {
     val c = flame(days).color
     val description = "Статистика, серия ${daysText(days)}"
     Row(
         Modifier
             .height(36.dp)
-            .island(Pl.surface3, Radius.control)
+            .island(fill, Radius.control)
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = description }
             .padding(start = 10.dp, end = 12.dp),

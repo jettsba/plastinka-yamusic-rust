@@ -285,6 +285,7 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
                                         player,
                                         onOpenPlayer = { showPlayer = true },
                                         onOpenSettings = { selectTab(3) },
+                                        covered = showPlayer,
                                     )
                                     1 -> tabStates.SaveableStateProvider(1) {
                                         SearchTab(

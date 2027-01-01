@@ -78,4 +78,30 @@ class WaveScreenTest {
         QueueHolder.setWaveWaiting(false)
         assertEquals(QueueHolder.WaveLoad(), QueueHolder.waveLoad.value)
     }
+
+    // Числа как в тестах десктопа: таблетка — 8,6 на знак плюс поля, зазор 6.
+    private fun pill(chars: Int): Float = chars * 8.6f + 16f
+
+    @Test
+    fun pillsFillEvenRows() {
+        val wide = 648f
+        assertEquals(listOf(6), choiceRows(6, pill(10), wide, 6f))
+        assertEquals(listOf(4), choiceRows(4, pill(12), wide, 6f))
+        // Узкое окно: строки почти равные.
+        assertEquals(listOf(3, 3), choiceRows(6, pill(10), 428f, 6f))
+        assertEquals(listOf(3, 2), choiceRows(5, pill(9), 428f, 6f))
+        assertEquals(listOf(2, 2), choiceRows(4, pill(12), 428f, 6f))
+        // Совсем тесно — по одной; пустая группа не падает.
+        assertEquals(listOf(1, 1, 1), choiceRows(3, pill(12), 60f, 6f))
+        assertEquals(listOf(0), choiceRows(0, pill(0), 60f, 6f))
+    }
+
+    @Test
+    fun coverTakesWhatIsLeft() {
+        // Узко — по ширине, низко — по высоте; пределы 120 и 320.
+        assertEquals(288f, waveCoverSide(width = 344f, height = 900f, rest = 378f))
+        assertEquals(174f, waveCoverSide(width = 344f, height = 552f, rest = 378f))
+        assertEquals(120f, waveCoverSide(width = 344f, height = 400f, rest = 378f))
+        assertEquals(320f, waveCoverSide(width = 600f, height = 900f, rest = 378f))
+    }
 }

@@ -54,21 +54,12 @@ fun UpdatesScreen(onBack: () -> Unit) {
                             CheckPill(true)
                         }
                         is UpdateState.Available -> {
-                            if (s.found.apk != null) {
-                                PlButton(
-                                    "Скачать и установить",
-                                    height = 40.dp,
-                                    fillWidth = true,
-                                    onClick = UpdateHolder::download,
-                                )
-                            } else {
-                                PlButton(
-                                    "Открыть страницу релиза",
-                                    height = 40.dp,
-                                    fillWidth = true,
-                                    onClick = { openUrl(context, s.found.pageUrl) },
-                                )
-                            }
+                            PlButton(
+                                "Скачать и установить",
+                                height = 40.dp,
+                                fillWidth = true,
+                                onClick = UpdateHolder::download,
+                            )
                             CheckPill(true)
                         }
                         is UpdateState.Failed -> {
