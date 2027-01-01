@@ -3,8 +3,9 @@
 //! Источник звука кладёт последние отсчёты в отвод ([`Tap`], только
 //! память). На каждом кадре окно берёт копию, считает спектр (БПФ на 2048
 //! отсчётов с окном Ханна), раскладывает его по [`BARS`] полосам в
-//! логарифмической шкале и сглаживает: столбики быстро растут и медленно
-//! опускаются. Нет звука (пауза, конец трека) — столбики плавно опускаются, и
+//! логарифмической шкале и сглаживает: соседние столбики складываются в
+//! холмы, каждый движется пружиной — быстро растёт, медленно и мягко
+//! опускается. Нет звука (пауза, конец трека) — столбики плавно опускаются, и
 //! кадры больше не нужны.
 
 use std::time::Duration;
@@ -24,10 +25,13 @@ const CEIL_DB: f32 = -12.0;
 /// Наклон: высокие частоты в музыке тише, поднимаем их на столько дБ на
 /// октаву выше 1 кГц.
 const TILT_DB_PER_OCTAVE: f32 = 3.0;
-/// Скорость падения столбика: доля высоты в секунду.
-const FALL_PER_SECOND: f32 = 1.4;
-/// Как быстро столбик догоняет рост (чем больше, тем резче).
-const RISE_RATE: f32 = 28.0;
+/// Частота пружины столбика вверх и вниз (чем больше, тем резче). Вниз полный
+/// столбик опадает до половины примерно за треть секунды.
+const RISE: f32 = 28.0;
+const FALL: f32 = 5.5;
+/// Какую долю высоты одинокий пик поднимает у соседей, чтобы он стоял холмом, а
+/// не иглой.
+const SHOULDER: f32 = 0.72;
 /// Отсчёты старше этого — уже не звук, а пауза или конец.
 const FRESH: Duration = Duration::from_millis(150);
 /// Ниже этой высоты столбик считается опустившимся.
@@ -42,6 +46,8 @@ pub struct Analyzer {
     window_sum: f32,
     twiddles: Vec<(f32, f32)>,
     levels: [f32; BARS],
+    /// Скорости столбиков, долей высоты в секунду.
+    speeds: [f32; BARS],
     last: Option<Instant>,
     /// Отладочный хук `PLASTINKA_TEST_SPECTRUM`: вместо тишины поддельного
     /// потока — смесь синусов, чтобы столбики было видно.
@@ -73,6 +79,7 @@ impl Default for Analyzer {
             window_sum,
             twiddles,
             levels: [0.0; BARS],
+            speeds: [0.0; BARS],
             last: None,
             #[cfg(debug_assertions)]
             demo: demo_hook().then_some(0),
@@ -98,12 +105,9 @@ impl Analyzer {
             self.fill_demo(rate);
             self.spectrum(rate, &mut targets);
         }
-        for (level, target) in self.levels.iter_mut().zip(targets) {
-            *level = if target > *level {
-                *level + (target - *level) * (dt * RISE_RATE).min(1.0)
-            } else {
-                (*level - dt * FALL_PER_SECOND).max(target)
-            };
+        let targets = hills(&targets);
+        for ((level, speed), target) in self.levels.iter_mut().zip(&mut self.speeds).zip(targets) {
+            (*level, *speed) = spring(*level, *speed, target, dt);
         }
     }
 
@@ -115,6 +119,7 @@ impl Analyzer {
     /// Визуализатор выключили: столбики пропадают сразу.
     pub fn clear(&mut self) {
         self.levels = [0.0; BARS];
+        self.speeds = [0.0; BARS];
         self.last = None;
     }
 
@@ -184,6 +189,43 @@ impl Analyzer {
             };
         }
     }
+}
+
+/// Сглаживает полосы между собой: пик остаётся почти в полную высоту, а соседи
+/// подтягиваются к нему.
+fn hills(bands: &[f32; BARS]) -> [f32; BARS] {
+    let around = |row: &[f32; BARS], i: usize| {
+        let own = row.get(i).copied().unwrap_or(0.0);
+        let left = i.checked_sub(1).and_then(|i| row.get(i)).copied();
+        let right = row.get(i + 1).copied();
+        (left.unwrap_or(own), own, right.unwrap_or(own))
+    };
+    let raised: [f32; BARS] = std::array::from_fn(|i| {
+        let (left, own, right) = around(bands, i);
+        own.max(SHOULDER * left.max(right))
+    });
+    std::array::from_fn(|i| {
+        let (left, own, right) = around(&raised, i);
+        (left + 4.0 * own + right) / 6.0
+    })
+}
+
+/// Шаг пружины без колебаний за `dt` секунд: новая высота и скорость. Решение
+/// точное, поэтому движение не зависит от частоты кадров.
+fn spring(level: f32, speed: f32, target: f32, dt: f32) -> (f32, f32) {
+    // Ещё летит вверх — тормозит жёстко, иначе проскочит цель.
+    let rate = if target > level || speed > 0.0 {
+        RISE
+    } else {
+        FALL
+    };
+    let away = level - target;
+    let push = (speed + rate * away) * dt;
+    let decay = (-rate * dt).exp();
+    (
+        (target + (away + push) * decay).clamp(0.0, 1.0),
+        (speed - rate * push) * decay,
+    )
 }
 
 /// Быстрое преобразование Фурье по основанию 2 на месте. Длина — степень
@@ -297,6 +339,41 @@ mod tests {
             analyzer.frame(None, later + Duration::from_millis(16 * frame));
         }
         assert!(!analyzer.moving());
+    }
+
+    #[test]
+    fn bars_fall_softly_at_any_frame_rate() {
+        let fall = |frames: u16, seconds: f32| {
+            let dt = seconds / f32::from(frames);
+            (0..frames).fold((1.0, 0.0), |(level, speed), _| {
+                spring(level, speed, 0.0, dt)
+            })
+        };
+        // Трогается с места мягко, за треть секунды доходит до половины.
+        assert!(fall(2, 0.033).0 > 0.97);
+        let (half, _) = fall(18, 0.3);
+        assert!((0.45..0.55).contains(&half), "{half}");
+        // 30 и 120 кадров в секунду дают одно и то же.
+        assert!((fall(9, 0.3).0 - fall(36, 0.3).0).abs() < 1e-3);
+        assert!(fall(120, 2.0).0 < REST);
+        // Вверх — быстро и без перелёта.
+        let (mut level, mut speed) = (0.0, 0.0);
+        for _ in 0..12 {
+            (level, speed) = spring(level, speed, 0.5, 1.0 / 60.0);
+            assert!(level <= 0.5 + 1e-4);
+        }
+        assert!(level > 0.47, "{level}");
+    }
+
+    #[test]
+    fn lone_peak_stands_as_a_hill() {
+        let mut bands = [0.0; BARS];
+        bands[20] = 1.0;
+        let hills = hills(&bands);
+        assert!(hills[20] > 0.85);
+        assert!(hills[19] > 0.6 && hills[19] < hills[20]);
+        assert!(hills[18] > 0.0 && hills[18] < hills[19]);
+        assert!(hills[10].abs() < 1e-6);
     }
 
     #[test]
