@@ -846,7 +846,7 @@ impl Library {
         let now_ms = self.together.now_ms();
         if self.player.loaded {
             if state.playing != self.player.playing {
-                self.player.playing = state.playing;
+                self.player.set_playing(state.playing);
                 self.send(if state.playing {
                     PlayerCommand::Resume
                 } else {

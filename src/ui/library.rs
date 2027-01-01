@@ -63,7 +63,9 @@ use super::queue_store;
 use super::scroll;
 use super::settings;
 use super::theme::{self, Style};
+use super::timeline;
 use super::visualizer::{self, Analyzer};
+use super::wheel;
 use super::widgets::{self, CoverArt, Kind, Size};
 use super::{Failure, FailureKind, Moment, Prefs};
 use crate::api::{
@@ -129,7 +131,7 @@ const CONTROLS: f32 = 440.0;
 const SPECTRUM_ALPHA: f32 = 0.25;
 /// Полноэкранный плеер: заголовок окна, строка с крестиком, плеер и
 /// подписи под обложкой по высоте; поля по бокам; пределы обложки.
-const FULLSCREEN_CHROME: f32 = gate::TITLE_BAR_HEIGHT + 40.0 + 89.0 + 110.0;
+const FULLSCREEN_CHROME: f32 = gate::TITLE_BAR_HEIGHT + 40.0 + PLAYER_HEIGHT + 1.0 + 110.0;
 const FULLSCREEN_SIDE: f32 = 64.0;
 const FULLSCREEN_COVER_MIN: f32 = 160.0;
 const FULLSCREEN_COVER_MAX: f32 = 560.0;
@@ -153,8 +155,10 @@ const BADGE_FRAME: f32 = 8.0 * 2.0 + 2.0;
 /// Ширина середины плеера в узком окне.
 const CONTROLS_COMPACT: f32 = 300.0;
 /// Середина тесного плеера: ровно ряд кнопок узкого окна (шесть кнопок
-/// 32 + 40 + 48 + 40 + 32 + 32 и пять промежутков по 8).
-const CONTROLS_TIGHT: f32 = 264.0;
+/// 32 + 40 + 44 + 40 + 32 + 32 и пять промежутков по 8).
+const CONTROLS_TIGHT: f32 = 260.0;
+/// Круглая кнопка Play.
+const PLAY_SIDE: f32 = 44.0;
 /// Узкому плееру меньше этого места под название — плеер тесный
 /// (крупный масштаб): середина ужимается до кнопок, правый край — до
 /// [`TITLE_MIN`] под название.
@@ -169,7 +173,7 @@ const SOUND_PANEL_HEIGHT: f32 = 420.0;
 const SOUND_PANEL_MARGIN: f32 = 16.0;
 const SOUND_PANEL_GAP: f32 = 10.0;
 /// Высота плеера и его правый отступ.
-const PLAYER_HEIGHT: f32 = 88.0;
+const PLAYER_HEIGHT: f32 = 96.0;
 const PLAYER_SIDE: f32 = 20.0;
 const PLAYER_INSET: f32 = 6.0;
 
@@ -327,8 +331,6 @@ const START_VOLUME: f32 = volume::START_PERCENT as f32 / 100.0;
 /// Раздел, с которого открывается окно после входа: «Моя волна», как в
 /// официальном клиенте. Волна сама не запускается — только её экран.
 const START_SECTION: Section = Section::Wave;
-/// Шаг громкости колесом мыши над плеером.
-const VOLUME_STEP: f32 = 0.05;
 /// «Назад» дальше этой секунды трека возвращает к его началу.
 const RESTART_AFTER: f32 = 3.0;
 /// Сколько неиграющих треков подряд пропускать самим.
@@ -577,6 +579,22 @@ impl Player {
     fn set_position(&mut self, seconds: f32) {
         self.position = seconds;
         self.position_at = Instant::now();
+    }
+
+    /// С какого момента звук идёт от `position`. `None` — позиция стоит:
+    /// пауза, ждём сеть или тянут ползунок.
+    fn moving_since(&self) -> Option<Instant> {
+        (self.playing && !self.buffering && self.seeking.is_none()).then_some(self.position_at)
+    }
+
+    /// Пауза и продолжение. Последняя позиция бывает старше на секунду:
+    /// доводим её до текущей, иначе полоска на паузе отскочит назад.
+    fn set_playing(&mut self, playing: bool) {
+        let passed = self
+            .moving_since()
+            .map_or(0.0, |since| since.elapsed().as_secs_f32().min(1.0));
+        self.set_position(self.position + passed);
+        self.playing = playing;
     }
 
     fn gain(&self) -> f32 {
@@ -1646,18 +1664,13 @@ impl Library {
                 self.send(Command::Volume(self.player.gain()));
                 None
             }
-            Message::VolumeScroll(direction) => {
-                let step = if direction > 0.0 {
-                    VOLUME_STEP
-                } else {
-                    -VOLUME_STEP
-                };
+            Message::VolumeScroll(change) => {
                 let base = if self.player.muted {
                     0.0
                 } else {
                     self.player.volume
                 };
-                self.player.volume = (base + step).clamp(0.0, 1.0);
+                self.player.volume = (base + change).clamp(0.0, 1.0);
                 self.player.muted = self.player.volume <= 0.0;
                 self.motion
                     .volume
@@ -2172,11 +2185,11 @@ impl Library {
     fn toggle_play(&mut self) -> Option<Effect> {
         let index = self.queue.as_ref()?.current;
         if self.player.playing {
-            self.player.playing = false;
+            self.player.set_playing(false);
             self.send(Command::Pause);
             None
         } else if self.player.loaded {
-            self.player.playing = true;
+            self.player.set_playing(true);
             self.send(Command::Resume);
             None
         } else {
@@ -2397,7 +2410,7 @@ impl Library {
                 width - sidebar,
                 turn,
                 moment.now,
-                prefs.visualizer,
+                prefs,
                 false
             )
         ]
@@ -2537,15 +2550,7 @@ impl Library {
         // Справа: там же, где кнопка, которая открывает плеер.
         .align_right(Length::Fill)
         .padding([0.0, 24.0]);
-        let player = self.player_bar(
-            covers,
-            compact,
-            window.width,
-            turn,
-            now,
-            prefs.visualizer,
-            true,
-        );
+        let player = self.player_bar(covers, compact, window.width, turn, now, prefs, true);
         let layers = iced::widget::stack![
             fill(|| container::Style {
                 background: Some(theme::bg().into()),
@@ -2904,9 +2909,11 @@ impl Library {
         bar_width: f32,
         turn: f32,
         now: Instant,
-        visualizer: bool,
+        prefs: &Prefs,
         fullscreen: bool,
     ) -> Element<'a, App> {
+        // У полноэкранного плеера подложки нет: перемотка там под кнопками.
+        let on_edge = prefs.timeline_top && !fullscreen;
         let player = &self.player;
         let track = self.current_shown();
         let has_track = track.is_some();
@@ -3027,13 +3034,13 @@ impl Library {
         };
         // Пока звук ждёт сеть — спиннер, как в макете.
         let glyph = match (player.playing, player.buffering) {
-            (true, true) => spinner(22.0, glyph_color, turn),
-            (true, false) => icon(Icon::PauseFilled, 22.0, glyph_color),
-            (false, _) => icon(Icon::PlayFilled, 22.0, glyph_color),
+            (true, true) => spinner(20.0, glyph_color, turn),
+            (true, false) => icon(Icon::PauseFilled, 20.0, glyph_color),
+            (false, _) => icon(Icon::PlayFilled, 20.0, glyph_color),
         };
         let play = button(center(glyph))
-            .width(48)
-            .height(48)
+            .width(PLAY_SIDE)
+            .height(PLAY_SIDE)
             .padding(0)
             .style(|_, status| button::Style {
                 background: match status {
@@ -3127,17 +3134,21 @@ impl Library {
             (_, total) => clock(total.unwrap_or(0.0)),
         };
         let range_end = total.unwrap_or(0.0).max(1.0);
+        let rail = timeline::Track {
+            end: range_end,
+            value: position.min(range_end),
+            since: player.moving_since(),
+            enabled: seekable,
+            hover: anim::progress(&motion.seek_hover, now),
+        };
         let seek = row![
             theme::line(clock(position), Style::Caption, theme::text_tertiary())
                 .width(36)
                 .align_x(Alignment::End),
-            mouse_area(bar(
-                0.0..=range_end,
-                position.min(range_end),
-                seekable,
-                anim::progress(&motion.seek_hover, now),
+            mouse_area(timeline::inline(
+                rail,
                 |value| Lib(Message::SeekDrag(value)),
-                Some(Lib(Message::SeekCommit)),
+                Lib(Message::SeekCommit),
             ))
             .on_enter(Lib(Message::SeekHover(true)))
             .on_exit(Lib(Message::SeekHover(false))),
@@ -3147,7 +3158,11 @@ impl Library {
         .align_y(Alignment::Center);
         // Края плеера одинаковой ширины, поэтому кнопки по центру. В узком
         // окне левому краю с названием отдаём больше.
-        let controls = column![buttons, seek]
+        let mut controls = column![buttons];
+        if !on_edge {
+            controls = controls.push(seek);
+        }
+        let controls = controls
             .spacing(4)
             .align_x(Alignment::Center)
             .width(split.controls);
@@ -3288,7 +3303,7 @@ impl Library {
         // пустой: если бы он появлялся вместе со спектром, виджеты плеера
         // создавались бы заново и нажатая кнопка забывала бы о нажатии. Так
         // терялся первый щелчок по окну без фокуса: с фокусом оживает спектр.
-        let spectrum: Element<'a, App> = if visualizer && self.spectrum.moving() {
+        let spectrum: Element<'a, App> = if prefs.visualizer && self.spectrum.moving() {
             // Цвет волны: акцент, а с VibeColorizer — цвет трека.
             let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA);
             let radius = if fullscreen { 0.0 } else { widgets::RADIUS_XL };
@@ -3321,20 +3336,32 @@ impl Library {
             .padding(player_padding())
             .width(Length::Fill)
             .height(PLAYER_HEIGHT);
-            iced::widget::stack![plate, bar].into()
+            let mut layers = iced::widget::stack![plate, bar];
+            if on_edge {
+                let seek = mouse_area(timeline::edge(
+                    rail,
+                    timeline::Plate {
+                        height: PLAYER_HEIGHT - 2.0 * PLAYER_INSET,
+                        radius: widgets::RADIUS_XL,
+                    },
+                    clock,
+                    |value| Lib(Message::SeekDrag(value)),
+                    Lib(Message::SeekCommit),
+                ))
+                .on_enter(Lib(Message::SeekHover(true)))
+                .on_exit(Lib(Message::SeekHover(false)));
+                layers = layers.push(
+                    container(seek).padding(
+                        Padding::default()
+                            .top(PLAYER_INSET - timeline::EDGE_ABOVE)
+                            .right(PAGE_GAP),
+                    ),
+                );
+            }
+            layers.into()
         };
         // Колесо мыши над плеером меняет громкость.
-        mouse_area(bar)
-            .on_scroll(|delta| {
-                let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) =
-                    delta;
-                if y == 0.0 {
-                    Lib(Message::Noop)
-                } else {
-                    Lib(Message::VolumeScroll(y))
-                }
-            })
-            .into()
+        mouse_area(bar).on_scroll(volume_wheel).into()
     }
 
     /// Всплывающая панель громкости над значком: проценты и вертикальный
@@ -3406,15 +3433,7 @@ impl Library {
         let region = mouse_area(region)
             .on_enter(Lib(Message::VolumePanelHover(true)))
             .on_exit(Lib(Message::VolumePanelHover(false)))
-            .on_scroll(|delta| {
-                let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) =
-                    delta;
-                if y == 0.0 {
-                    Lib(Message::Noop)
-                } else {
-                    Lib(Message::VolumeScroll(y))
-                }
-            });
+            .on_scroll(volume_wheel);
         // Центр панели над центром значка; низ полосы — на верхнем краю значка.
         let right = PLAYER_SIDE + (VOLUME_ICON_SIDE - VOLUME_PANEL_WIDTH) / 2.0;
         let bottom = (PLAYER_HEIGHT + VOLUME_ICON_SIDE) / 2.0;
@@ -3431,6 +3450,16 @@ impl Library {
                 })
                 .into(),
         )
+    }
+}
+
+/// Колесо или тачпад над плеером и панелью громкости.
+fn volume_wheel(delta: mouse::ScrollDelta) -> App {
+    let change = wheel::volume_change(delta);
+    if change == 0.0 {
+        Lib(Message::Noop)
+    } else {
+        Lib(Message::VolumeScroll(change))
     }
 }
 
@@ -4020,54 +4049,6 @@ fn play_cell<'a>(name: Icon, color: Color, message: Message) -> Element<'a, App>
         .padding(0)
         .style(|_, _| button::Style::default())
         .on_press(Lib(message))
-        .into()
-}
-
-/// Ползунок перемотки или громкости: дорожка 4, ручка 12 при наведении.
-/// `hover` — доля наведения (ручка и акцентная заливка проявляются плавно),
-/// `on_release` — когда ползунок отпустили.
-fn bar<'a>(
-    range: std::ops::RangeInclusive<f32>,
-    value: f32,
-    enabled: bool,
-    hover: f32,
-    on_change: impl Fn(f32) -> App + 'a,
-    on_release: Option<App>,
-) -> Element<'a, App> {
-    let mut slider = slider(range, value, on_change);
-    if let Some(message) = on_release {
-        slider = slider.on_release(message);
-    }
-    slider
-        .step(0.01_f32)
-        .height(16)
-        .style(move |_, status| {
-            let engaged = match (enabled, status) {
-                (false, _) => 0.0,
-                (true, slider::Status::Dragged) => 1.0,
-                (true, _) => hover,
-            };
-            let filled = if enabled {
-                theme::mix(theme::text_secondary(), theme::accent(), engaged)
-            } else {
-                theme::surface_4()
-            };
-            slider::Style {
-                rail: slider::Rail {
-                    backgrounds: (filled.into(), theme::surface_4().into()),
-                    width: 4.0,
-                    border: Border::default().rounded(2),
-                },
-                handle: slider::Handle {
-                    shape: slider::HandleShape::Circle {
-                        radius: 6.0 * engaged,
-                    },
-                    background: theme::text_primary().into(),
-                    border_width: 0.0,
-                    border_color: Color::TRANSPARENT,
-                },
-            }
-        })
         .into()
 }
 

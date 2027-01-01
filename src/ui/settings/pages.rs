@@ -7,7 +7,7 @@ use iced::border::Radius;
 use iced::widget::{Space, button, center, column, container, row, toggler, tooltip};
 use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 
-use super::controls::{padded_row, setting_row, switch, switch_if, wide_row};
+use super::controls::{padded_row, segments, setting_row, switch, switch_if, wide_row};
 use super::{Category, Ctx, Entry};
 use crate::api::{self, AudioQuality};
 use crate::storage::config;
@@ -417,6 +417,16 @@ fn appearance<'a>(prefs: Prefs, palette: &'a palette::State) -> Vec<Entry<'a>> {
             "Спектр звука под плеером".to_owned(),
             "спектр анимация эквалайзер",
             switch(prefs.visualizer, |_| App::ToggleVisualizer),
+        ),
+        item(
+            "Перемотка в плеере",
+            "Под кнопками или полоской по верхнему краю плеера".to_owned(),
+            "плеер таймлайн дорожка время полоса вид",
+            segments(
+                [(false, "Под кнопками"), (true, "Сверху")],
+                prefs.timeline_top,
+                App::SetTimelineTop,
+            ),
         ),
     ]
 }

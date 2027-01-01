@@ -53,6 +53,9 @@ pub struct Config {
     /// Визуализатор спектра под плеером.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub visualizer: Option<bool>,
+    /// Перемотка по верхнему краю плеера (по умолчанию под кнопками).
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub player_timeline_top: Option<bool>,
     /// Автоматически проверять обновления на GitHub (по умолчанию нет): при
     /// запуске и раз в 6 часов. Скачивает и ставит только кнопка «Обновить».
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]

@@ -12,8 +12,9 @@ use super::super::icons::{Icon, icon};
 use super::super::marquee::marquee;
 use super::super::mini;
 use super::super::theme::{self, Style};
+use super::super::timeline;
 use super::super::widgets::{self, Size};
-use super::{App, Lib, Library, Message, bar, clock, crossfade_cover};
+use super::{App, Lib, Library, Message, clock, crossfade_cover};
 use crate::api::Track;
 
 /// Обложка в высокой раскладке и в низкой.
@@ -89,13 +90,16 @@ impl Library {
             (true, None) => "-:--".to_owned(),
             (_, total) => clock(total.unwrap_or(0.0)),
         };
-        let slider = mouse_area(bar(
-            0.0..=range_end,
-            position.min(range_end),
-            seekable,
-            anim::progress(&self.motion.seek_hover, now),
+        let slider = mouse_area(timeline::inline(
+            timeline::Track {
+                end: range_end,
+                value: position.min(range_end),
+                since: self.player.moving_since(),
+                enabled: seekable,
+                hover: anim::progress(&self.motion.seek_hover, now),
+            },
             |value| Lib(Message::SeekDrag(value)),
-            Some(Lib(Message::SeekCommit)),
+            Lib(Message::SeekCommit),
         ))
         .on_enter(Lib(Message::SeekHover(true)))
         .on_exit(Lib(Message::SeekHover(false)));

@@ -771,6 +771,7 @@ mod tests {
             theme_mode: theme::ThemeMode::Light,
             scale: 150,
             visualizer: false,
+            timeline_top: true,
             auto_update: true,
             close_to_tray: false,
             history_sync: false,
