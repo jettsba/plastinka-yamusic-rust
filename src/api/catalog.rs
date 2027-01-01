@@ -17,7 +17,7 @@ use super::tracks::{
     self, ArtistRef, Track, clean, id_text, load_tracks, numeric_id, parse_artist_refs,
     parse_track, plausible_id,
 };
-use super::{API_BASE, ApiError, MUSIC_CLIENT, auth_header, check_status};
+use super::{API_BASE, ApiError, GUEST, MUSIC_CLIENT, auth_header, check_status};
 use crate::net::NetError;
 
 /// Самая дальняя страница поиска: на `page` от 100 сервис отвечает 400.
@@ -485,13 +485,11 @@ async fn send(
     // Параметры кодируются: «&», «#» и «?» в тексте поиска их не ломают.
     let url = reqwest::Url::parse_with_params(&format!("{API_BASE}{path}"), &query)
         .map_err(|_| ApiError::InvalidResponse)?;
-    let response = http
-        .get(url)
-        .header(AUTHORIZATION, auth_header(token)?)
-        .header("X-Yandex-Music-Client", MUSIC_CLIENT)
-        .send()
-        .await
-        .map_err(NetError::from)?;
+    let mut call = http.get(url).header("X-Yandex-Music-Client", MUSIC_CLIENT);
+    if token != GUEST {
+        call = call.header(AUTHORIZATION, auth_header(token)?);
+    }
+    let response = call.send().await.map_err(NetError::from)?;
     let status = response.status();
     let body = response.text().await.map_err(NetError::from)?;
     Ok((status, body))

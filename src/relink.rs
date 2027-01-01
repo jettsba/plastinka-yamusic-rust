@@ -4,7 +4,8 @@
 //! Сервис помечает часть треков `available: false` (права, регион аккаунта).
 //! Для такого трека окно ищет доступный трек с тем же исполнителем,
 //! названием, версией и длительностью (±3 с) и играет его вместо
-//! оригинала. Это не плагин: работает всегда. Лайк, история, Discord и
+//! оригинала. Перед этим просит звук самого оригинала: пометка бывает
+//! неверной, и тогда копия не нужна. Это не плагин: работает всегда. Лайк, история, Discord и
 //! системный плеер остаются за оригиналом.
 //!
 //! На диск пишутся только номера треков и время поиска (метаданные,
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{self, Found, SearchKind, Track};
+use crate::api::{self, AudioQuality, Found, SearchKind, StreamError, Track};
 use crate::plugins::fckcensor::{normalize, same_artist, write_atomic};
 use crate::plugins::{may_write, unix_now};
 use crate::storage::{AppDirs, StorageError};
@@ -124,12 +125,38 @@ pub fn pick_copy<'a>(original: &Track, candidates: &'a [Track]) -> Option<&'a Tr
 /// Итог одного поиска.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lookup {
+    /// Пометка неверна: звук оригинала Яндекс отдаёт.
+    Playable,
     /// Копия найдена.
     Found(Box<Track>),
     /// Поиск удался, копии нет.
     Missing,
     /// Сеть, 4xx/5xx, тайм-аут, битый ответ: не кэшируем.
     Failed,
+}
+
+/// Отдаёт ли Яндекс этому аккаунту звук трека целиком. `None` — не узнали
+/// (сеть, тайм-аут).
+pub async fn playable(http: &reqwest::Client, token: &str, id: &str) -> Option<bool> {
+    // С тестовыми хуками звук поддельный: о доступности он не говорит.
+    if hook_active() || crate::storage::test_hooks_active() {
+        return Some(false);
+    }
+    let source = api::fetch_stream_source(http, token, id, AudioQuality::default());
+    match tokio::time::timeout(SEARCH_TIMEOUT, source).await {
+        Ok(Ok(_)) => Some(true),
+        Ok(Err(StreamError::Unavailable)) => Some(false),
+        _ => None,
+    }
+}
+
+/// Чем играть недоступный трек: им самим или копией.
+pub async fn resolve(http: &reqwest::Client, token: &str, original: &Track) -> Lookup {
+    match playable(http, token, &original.id).await {
+        Some(true) => Lookup::Playable,
+        Some(false) => find_copy(http, token, original).await,
+        None => Lookup::Failed,
+    }
 }
 
 /// Ищет копию: один запрос «первый исполнитель + название», страница 0.
@@ -270,6 +297,9 @@ pub struct Relinks {
     cache: Cache,
     /// Найденные в этом сеансе треки-копии: громкость, альбом, обложка.
     tracks: HashMap<String, Track>,
+    /// Помечены недоступными, но играют сами. Только до перезапуска: права
+    /// меняются.
+    open: HashMap<String, CopyRef>,
     /// Поиск этих оригиналов уже идёт.
     pending: HashSet<String>,
     /// Не искать этот трек раньше (после ошибки).
@@ -295,12 +325,15 @@ impl Relinks {
         &self.cache
     }
 
-    /// Найденная копия трека `id`.
+    /// Что играть вместо трека `id`: найденная копия или он сам, если
+    /// пометка «недоступен» неверна.
     pub fn copy_of(&self, id: &str) -> Option<&CopyRef> {
-        self.cache
-            .tracks
-            .get(id)
-            .and_then(|entry| entry.copy.as_ref())
+        self.open.get(id).or_else(|| {
+            self.cache
+                .tracks
+                .get(id)
+                .and_then(|entry| entry.copy.as_ref())
+        })
     }
 
     /// Трек-копия целиком, если он найден в этом сеансе.
@@ -328,6 +361,7 @@ impl Relinks {
             let searchable = !track.available && track.title.is_some() && !track.artists.is_empty();
             if !searchable
                 || self.pending.contains(&track.id)
+                || self.open.contains_key(&track.id)
                 || self.cache.get(&track.id, secs).is_some()
                 || self.retry.get(&track.id).is_some_and(|at| *at > now)
             {
@@ -344,6 +378,13 @@ impl Relinks {
     pub fn finished(&mut self, id: &str, lookup: Lookup, now: Instant, secs: u64) {
         self.pending.remove(id);
         match lookup {
+            Lookup::Playable => {
+                let own = CopyRef {
+                    id: id.to_owned(),
+                    album_id: None,
+                };
+                self.open.insert(id.to_owned(), own);
+            }
             Lookup::Found(track) => {
                 let copy = CopyRef {
                     id: track.id.clone(),
@@ -399,6 +440,20 @@ mod tests {
             available: false,
             ..track(id, "Песня", "Группа", 200)
         }
+    }
+
+    #[test]
+    fn wrongly_marked_track_plays_itself() {
+        let mut relinks = Relinks::default();
+        relinks.merge_disk(Cache::default());
+        let original = gone("1");
+        let now = Instant::now();
+        assert_eq!(relinks.next_batch([&original], now, 0).len(), 1);
+        relinks.finished("1", Lookup::Playable, now, 0);
+        assert_eq!(relinks.copy_of("1").map(|copy| copy.id.as_str()), Some("1"));
+        // Больше не ищем и на диск не пишем.
+        assert!(relinks.next_batch([&original], now, 0).is_empty());
+        assert!(!relinks.dirty);
     }
 
     #[test]

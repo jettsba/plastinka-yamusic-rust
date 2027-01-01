@@ -98,6 +98,9 @@ pub enum ApiError {
     TestHook(String),
 }
 
+/// Вместо токена: запрос каталога без входа, регион — по IP-адресу.
+pub const GUEST: &str = "";
+
 /// Заголовок `Authorization: OAuth <token>`, помеченный как секретный.
 fn auth_header(token: &str) -> Result<HeaderValue, ApiError> {
     let mut value =

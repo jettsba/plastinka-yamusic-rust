@@ -7,6 +7,7 @@
 //! страницы, с которой уже ушли, кладётся в её запись, если она ещё в
 //! стопке, иначе отбрасывается.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ use crate::api::{
     Track,
 };
 use crate::plugins::restored;
+use crate::region;
 use crate::ui::queue::{ListKey, Queue};
 use crate::ui::{Failure, FailureKind};
 
@@ -113,6 +115,15 @@ impl<T: Clone> Paged<T> {
         self.total = total.max(all.len());
         self.items = Arc::new(all);
     }
+}
+
+/// Номера всего, что в списке.
+fn ids<T>(paged: Option<&Paged<T>>, id: impl Fn(&T) -> &str) -> HashSet<String> {
+    paged
+        .into_iter()
+        .flat_map(|paged| paged.items.iter())
+        .map(|item| id(item).to_owned())
+        .collect()
 }
 
 pub struct AlbumView {
@@ -292,6 +303,19 @@ impl SearchState {
             SearchKind::Albums => self.albums.is_none(),
             SearchKind::Artists => self.artists.is_none(),
             SearchKind::Playlists => self.playlists.is_none(),
+        }
+    }
+
+    /// Номера всего, что вкладка уже показывает.
+    fn known(&self, kind: SearchKind) -> HashSet<String> {
+        fn shown<T>(load: Option<&Load<Paged<T>>>) -> Option<&Paged<T>> {
+            load.and_then(Load::ready)
+        }
+        match kind {
+            SearchKind::Tracks => ids(shown(self.tracks.as_ref()), |track| &track.id),
+            SearchKind::Albums => ids(shown(self.albums.as_ref()), |album| &album.id),
+            SearchKind::Artists => ids(shown(self.artists.as_ref()), |artist| &artist.id),
+            SearchKind::All | SearchKind::Playlists => HashSet::new(),
         }
     }
 
@@ -504,6 +528,17 @@ impl Library {
 
     // ---------------------------------------------------------- загрузка
 
+    /// Номера треков, которые «Все треки» исполнителя уже показывают.
+    fn known_tracks(&self, serial: u64, page: u32) -> HashSet<String> {
+        match self.entry(serial).map(|entry| &entry.page) {
+            Some(Page::ArtistTracks {
+                load: Load::Ready(paged),
+                ..
+            }) if page > 0 => ids(Some(paged), |track| &track.id),
+            _ => HashSet::new(),
+        }
+    }
+
     fn load_target(
         &self,
         serial: u64,
@@ -525,19 +560,29 @@ impl Library {
         let token = self.token.clone();
         let target = target.clone();
         let list = self.censor_list();
+        let region = self.region_on();
+        let known = self.known_tracks(serial, page);
         Task::perform(
             async move {
                 let token = &token.access_token;
                 match target {
                     Target::Album(id) => {
-                        let mut found = api::fetch_album(&http, token, &id).await;
+                        let mut found = if region {
+                            region::album(&http, token, &id).await
+                        } else {
+                            api::fetch_album(&http, token, &id).await
+                        };
                         if let Some(list) = &list {
                             found = restored::album(&http, token, list, &id, found).await;
                         }
                         Loaded::Album(found.map_err(Failure::from))
                     }
                     Target::Artist(id) => {
-                        let mut found = api::fetch_artist(&http, token, &id).await;
+                        let mut found = if region {
+                            region::artist(&http, token, &id).await
+                        } else {
+                            api::fetch_artist(&http, token, &id).await
+                        };
                         if let (Some(list), Ok(artist)) = (&list, &mut found) {
                             restored::artist(list, artist);
                         }
@@ -549,7 +594,11 @@ impl Library {
                             .map_err(Failure::from),
                     ),
                     Target::ArtistTracks { id, .. } => {
-                        let mut found = api::fetch_artist_tracks(&http, token, &id, page).await;
+                        let mut found = if region {
+                            region::artist_tracks(&http, token, &id, page, &known).await
+                        } else {
+                            api::fetch_artist_tracks(&http, token, &id, page).await
+                        };
                         if let (Some(list), Ok(tracks)) = (&list, &mut found) {
                             restored::artist_tracks(list, &id, page, tracks);
                         }
@@ -987,9 +1036,20 @@ impl Library {
         let token = self.token.clone();
         let query = self.search.query.clone();
         let list = self.censor_list().filter(|_| page == 0);
+        let region = self.region_on();
+        let known = if page == 0 {
+            HashSet::new()
+        } else {
+            self.search.known(kind)
+        };
         Task::perform(
             async move {
-                let mut found = api::search(&http, &token.access_token, &query, kind, page).await;
+                let token = &token.access_token;
+                let mut found = if region {
+                    region::search(&http, token, &query, kind, page, &known).await
+                } else {
+                    api::search(&http, token, &query, kind, page).await
+                };
                 if let (Some(list), Ok(result)) = (&list, &mut found) {
                     restored::search(list, &query, result);
                 }

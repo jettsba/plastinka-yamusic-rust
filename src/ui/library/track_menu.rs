@@ -446,7 +446,10 @@ pub(super) fn about_rows(
 impl Library {
     fn menu_facts(&self, track: &Track) -> Facts {
         let shown = self.shown(track);
-        let numeric = api::plausible_id(base_id(track));
+        // Трека из списка FckCensor в Яндексе нет: в плейлист его не добавить,
+        // ссылка на сайт никуда не ведёт.
+        let listed = own_track(base_id(track));
+        let numeric = !listed && api::plausible_id(base_id(track));
         Facts {
             liked: self.liked.contains(&track.id),
             disliked: self.is_disliked(track),
@@ -456,7 +459,7 @@ impl Library {
             album: shown.album_id.is_some(),
             artist: shown.artists.iter().any(|artist| artist.id.is_some()),
             numeric,
-            link: track.share_url().is_some(),
+            link: !listed && track.share_url().is_some(),
             censor: self.plugins.fckcensor,
             replaced: self.censor.replacements.tracks.contains_key(&track.id),
         }
@@ -1964,6 +1967,19 @@ mod tests {
             assert!(!all.contains(&hidden), "{hidden:?}");
         }
         assert_eq!(slots(&share_entries(&f)), vec![Slot::Back, Slot::CopyName]);
+    }
+
+    #[test]
+    fn listed_track_has_no_account_actions_and_links() {
+        let library = test_library();
+        let menu = |id: &str| library.menu_facts(&plain_track(id));
+        let f = menu("600000001000049");
+        let all = slots(&main_entries(&f));
+        assert!(!all.contains(&Slot::AddToPlaylist));
+        assert!(!all.contains(&Slot::Dislike { on: false }));
+        assert!(all.contains(&Slot::Like { on: false }));
+        assert_eq!(slots(&share_entries(&f)), vec![Slot::Back, Slot::CopyName]);
+        assert!(menu("77805330").numeric && menu("77805330").link);
     }
 
     #[test]

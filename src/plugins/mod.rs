@@ -35,6 +35,8 @@ pub struct PluginSettings {
     pub fckcensor: bool,
     /// Искать на Яндексе версию трека без цензуры.
     pub explicit_search: bool,
+    /// Добавлять в каталог то, что Яндекс прячет по региону аккаунта.
+    pub region_search: bool,
     pub slopless: bool,
     /// Пропускать ИИ-треки в очереди.
     pub autoskip: bool,
@@ -69,6 +71,7 @@ impl Default for PluginSettings {
             // Автозамена зацензуренных треков работает сразу, без настроек.
             fckcensor: true,
             explicit_search: true,
+            region_search: true,
             slopless: false,
             autoskip: true,
             dislike: false,
@@ -96,6 +99,7 @@ impl PluginSettings {
             explicit_search: config
                 .fckcensor_explicit
                 .unwrap_or(defaults.explicit_search),
+            region_search: config.fckcensor_region.unwrap_or(defaults.region_search),
             slopless: config.slopless.unwrap_or(defaults.slopless),
             autoskip: config.slopless_autoskip.unwrap_or(defaults.autoskip),
             dislike: config.slopless_dislike.unwrap_or(defaults.dislike),
@@ -128,6 +132,7 @@ impl PluginSettings {
     pub fn write(&self, config: &mut PluginsConfig) {
         config.fckcensor = Some(self.fckcensor);
         config.fckcensor_explicit = Some(self.explicit_search);
+        config.fckcensor_region = Some(self.region_search);
         config.slopless = Some(self.slopless);
         config.slopless_autoskip = Some(self.autoskip);
         config.slopless_dislike = Some(self.dislike);

@@ -268,6 +268,9 @@ pub struct PluginsConfig {
     /// Искать версию трека без цензуры на Яндексе.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub fckcensor_explicit: Option<bool>,
+    /// Показывать музыку, скрытую по региону аккаунта.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub fckcensor_region: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub slopless: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
