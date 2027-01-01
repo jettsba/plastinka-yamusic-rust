@@ -999,13 +999,15 @@ impl Library {
             .width(560)
             .padding(24)
             .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
-        let scrim = container(opaque(card))
+        let scrim = container(anim::appear(opaque(card)).rise(anim::DIALOG_RISE))
             .center(Length::Fill)
             .style(|_| container::Style {
                 background: Some(theme::scrim().into()),
                 ..container::Style::default()
             });
-        opaque(mouse_area(scrim).on_press(Lib(plugin(Msg::CloseReplace))))
+        opaque(anim::appear(
+            mouse_area(scrim).on_press(Lib(plugin(Msg::CloseReplace))),
+        ))
     }
 
     // ---------------------------------------------------------- настройки

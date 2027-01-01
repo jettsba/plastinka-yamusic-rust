@@ -543,7 +543,7 @@ impl Library {
         self.menu = Some(Menu {
             track,
             at: self.pointer,
-            reveal: anim::menu().go(true, Instant::now()),
+            reveal: anim::popover(false).go(true, Instant::now()),
             origin,
             page: Page::Main,
         });
@@ -1312,15 +1312,16 @@ impl Library {
                 .direction(scroll::bar(2.0))
                 .style(scroll::thin),
         );
-        let motion = anim::Popover::menu_at(&menu.reveal, now);
-        let content = anim::motion(column![title, list].width(Length::Fill))
-            .reveal(theme::popover(), motion.content);
+        let motion = anim::Popover::at(&menu.reveal, now);
+        let content = column![title, list].width(Length::Fill);
         let card = container(content)
             .width(MENU_WIDTH)
             .height(frame.height)
             .padding(MENU_PAD)
-            .style(move |_| widgets::menu_card(motion));
-        let card = anim::motion(card).offset(0.0, frame.slide(menu.at, motion.motion));
+            .style(|_| widgets::menu_card());
+        let card = anim::motion(card)
+            .fade(motion.fade)
+            .offset(0.0, frame.slide(menu.at, motion.motion));
         let placed = container(opaque(card))
             .padding(Padding {
                 top: frame.y,
@@ -1792,14 +1793,16 @@ fn dialog_shell<'a>(content: Element<'a, App>) -> Element<'a, App> {
         .max_width(DIALOG_WIDTH)
         .padding(24)
         .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
-    let scrim = container(opaque(card))
+    let scrim = container(anim::appear(opaque(card)).rise(anim::DIALOG_RISE))
         .center(Length::Fill)
         .padding(EDGE)
         .style(|_| iced::widget::container::Style {
             background: Some(theme::scrim().into()),
             ..iced::widget::container::Style::default()
         });
-    opaque(mouse_area(scrim).on_press(tm(Msg::CloseDialog)))
+    opaque(anim::appear(
+        mouse_area(scrim).on_press(tm(Msg::CloseDialog)),
+    ))
 }
 
 /// Строка плейлиста в диалоге: обложка, название, число треков.

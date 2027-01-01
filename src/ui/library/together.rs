@@ -1095,15 +1095,15 @@ impl Library {
             ),
         ]
         .align_y(Alignment::Center);
-        let content = anim::motion(column![header, self.together_body()].spacing(12))
-            .reveal(theme::popover(), frame.content);
+        let content = column![header, self.together_body()].spacing(12);
         let card = container(content)
             .width(Length::Fill)
             .max_width(PANEL_WIDTH)
             .padding(20)
-            .style(move |_| widgets::popover_card(frame.shell, widgets::RADIUS_XL));
+            .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
         let hidden = 1.0 - frame.motion;
         let card = anim::motion(iced::widget::opaque(card))
+            .fade(frame.fade)
             .offset(0.0, 12.0 * hidden)
             .scale(0.97 + 0.03 * frame.motion);
         let placed = container(card)
@@ -1304,13 +1304,13 @@ impl Library {
             .width(460)
             .padding(24)
             .style(|_| widgets::popover_card(1.0, widgets::RADIUS_XL));
-        let scrim = container(iced::widget::opaque(card))
+        let scrim = container(anim::appear(iced::widget::opaque(card)).rise(anim::DIALOG_RISE))
             .center(Length::Fill)
             .style(|_| container::Style {
                 background: Some(theme::scrim().into()),
                 ..container::Style::default()
             });
-        Some(iced::widget::opaque(mouse_area(scrim)))
+        Some(iced::widget::opaque(anim::appear(mouse_area(scrim))))
     }
 }
 
