@@ -16,9 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +25,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,13 +36,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
@@ -54,29 +54,27 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -145,79 +143,13 @@ fun rememberTint(queue: QueueHolder.State, track: Track?): Color {
     return tint
 }
 
-/**
- * Перемотка: дорожка 4 dp, ручка 14 dp. Во время перетаскивания двигается
- * только ползунок, `onSeek` вызывается один раз при отпускании.
- */
+/** Время `м:сс` слева и справа от перемотки. Пока тянут ([grabbed]), слева — ярче: это время точки. */
 @Composable
-fun SeekBar(
-    fraction: Float,
-    color: Color,
-    onSeek: (Float) -> Unit,
-    modifier: Modifier = Modifier,
-    onPreview: (Float?) -> Unit = {},
-) {
-    // Жесты живут дольше одной композиции: берём свежие обработчики.
-    val seek by rememberUpdatedState(onSeek)
-    val previewCb by rememberUpdatedState(onPreview)
-    var drag by remember { mutableStateOf<Float?>(null) }
-    var widthPx by remember { mutableStateOf(1f) }
-    val shown = (drag ?: fraction).coerceIn(0f, 1f)
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(32.dp)
-            .pointerInput(Unit) {
-                detectTapGestures { offset ->
-                    seek((offset.x / widthPx).coerceIn(0f, 1f))
-                }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val f = (offset.x / widthPx).coerceIn(0f, 1f)
-                        drag = f
-                        previewCb(f)
-                    },
-                    onDragEnd = {
-                        drag?.let(seek)
-                        drag = null
-                        previewCb(null)
-                    },
-                    onDragCancel = {
-                        drag = null
-                        previewCb(null)
-                    },
-                ) { change, amount ->
-                    change.consume()
-                    val next = ((drag ?: fraction) + amount / widthPx).coerceIn(0f, 1f)
-                    drag = next
-                    previewCb(next)
-                }
-            },
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        val railColor = Pl.text.copy(alpha = 0.18f)
-        val thumbColor = Pl.text
-        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(16.dp)) {
-            widthPx = size.width.coerceAtLeast(1f)
-            val h = 4.dp.toPx()
-            val y = size.height / 2
-            drawLine(railColor, Offset(0f, y), Offset(size.width, y), h, StrokeCap.Round)
-            drawLine(color, Offset(0f, y), Offset(size.width * shown, y), h, StrokeCap.Round)
-            // Тень ползунка (макет: 0 2 6, чёрный 40 %) и сам ползунок 14 dp.
-            drawCircle(Color.Black.copy(alpha = 0.25f), 8.5.dp.toPx(), Offset(size.width * shown, y + 2.dp.toPx()))
-            drawCircle(thumbColor, 7.dp.toPx(), Offset(size.width * shown, y))
-        }
-    }
-}
-
-/** Время `м:сс` слева и справа от перемотки. */
-@Composable
-fun TimeRow(position: Long, duration: Long, color: Color, modifier: Modifier = Modifier) {
+fun TimeRow(position: Long, duration: Long, color: Color, modifier: Modifier = Modifier, grabbed: Boolean = false) {
     val style = PlType.caption.copy(fontFeatureSettings = "tnum")
+    val point = if (grabbed) PlType.captionStrong.copy(fontFeatureSettings = "tnum") else style
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        PlText(formatDuration(position), style, color)
+        PlText(formatDuration(position), point, if (grabbed) Pl.text else color)
         PlText(formatDuration(duration), style, color)
     }
 }
@@ -254,14 +186,16 @@ fun MiniPlayer(
             SpectrumBars(
                 tint.copy(alpha = 0.18f),
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().height(34.dp),
-                barWidth = 4.dp,
-                gap = 3.dp,
+                center = 0.86f,
             )
             Row(
                 Modifier.fillMaxSize().padding(start = 8.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Cover(track.coverUrl("100x100"), track.id, 48.dp, Radius.tile, fadeMs = COVER_FADE_MS)
+                // Отсюда вылетает обложка полноэкранного плеера.
+                Box(Modifier.flightSource(LocalCoverFlight.current, FlightFrom.Mini, Radius.tile)) {
+                    Cover(track.coverUrl("100x100"), track.id, 48.dp, Radius.tile, fadeMs = COVER_FADE_MS)
+                }
                 Spacer(Modifier.width(12.dp))
                 // Тексты подняты на 2 dp, чтобы дорожка под ними их не касалась.
                 Column(Modifier.weight(1f).offset(y = (-2).dp)) {
@@ -287,23 +221,23 @@ fun MiniPlayer(
 
 // ---------------------------------------------------- полноэкранный плеер
 
-/** Высота места под визуализатор спектра внизу плеера (макет 08: 66 dp). */
+/** Высота места под визуализатор спектра внизу плеера. */
 private val VISUALIZER_HEIGHT = 66.dp
 
-/** Доля высоты экрана, с которой начинается затемнение низа (макет: y 420 из 915). */
-private const val BACKDROP_BOTTOM_FRACTION = (915f - 420f) / 915f
+/** Доля высоты экрана снизу, на которой фон темнеет к низу. */
+private const val BACKDROP_BOTTOM_FRACTION = 0.54f
 
 /**
- * Фон полноэкранного плеера и экрана текста (макеты 08 и 09): размытая обложка
- * на весь экран, затемнение `scrim` (0,45 у плеера, 0,6 у текста) и градиент
- * «прозрачный → чёрный 80 %» по нижним 54 % высоты. Настройка «Размытая
- * обложка» выключена — вместо картинки спокойный тёмный градиент, низ тот же.
+ * Фон полноэкранного плеера и экрана текста: размытая обложка на весь экран,
+ * затемнение `scrim` (0,45 у плеера, 0,6 у текста) и градиент
+ * «прозрачный → чёрный 80 %» по нижней части. Настройка «Размытая обложка»
+ * выключена — вместо картинки ровный фон темы с лёгким градиентом.
  */
 @Composable
 internal fun CoverBackdrop(track: Track, scrim: Float) {
     Box(Modifier.fillMaxSize()) {
         if (!Prefs.blurCover) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Pl.surface3, Pl.bg))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Pl.surface2, Pl.bg))))
         } else {
             val blurred = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
             Box(Modifier.fillMaxSize().background(coverPlaceholder(track.id)))
@@ -326,37 +260,51 @@ internal fun CoverBackdrop(track: Track, scrim: Float) {
     }
 }
 
+/** Высота [SeekSection]. */
+internal val SEEK_HEIGHT = 48.dp
+
 /**
- * Перемотка и время под ней. Дорожка занимает 16 dp в центре зоны нажатия 32 dp;
- * время поднято на 4 dp (отступ дорожка → время по макету), поэтому ниже
- * ставим отступ меньше на столько же.
+ * Перемотка и время под ней. Зона дорожки 40 dp, время заходит на её нижний край:
+ * жестов у него нет, а линия остаётся выше. [onGrab] отдаёт долю под пальцем. [progress] —
+ * лямбда: позиция читается здесь, и экран вокруг не перекомпоновывается на каждом её шаге.
  */
 @Composable
-internal fun SeekSection(progress: Progress, player: PlayerController?) {
+internal fun SeekSection(
+    progress: () -> Progress,
+    player: PlayerController?,
+    modifier: Modifier = Modifier,
+    onGrab: (Float?) -> Unit = {},
+) {
     var preview by remember { mutableStateOf<Float?>(null) }
-    SeekBar(
-        fraction = progress.fraction,
-        color = Pl.accent,
-        onSeek = { f ->
-            if (progress.durationMs > 0) player?.seekTo((f * progress.durationMs).toLong())
-        },
-        onPreview = { preview = it },
-    )
-    val shownPosition = preview?.let { (it * progress.durationMs).toLong() } ?: progress.positionMs
-    TimeRow(
-        shownPosition,
-        progress.durationMs,
-        Color.White.copy(alpha = 0.7f),
-        Modifier.offset(y = (-4).dp),
-    )
+    val now = progress()
+    val duration = now.durationMs
+    Box(modifier.fillMaxWidth().height(SEEK_HEIGHT)) {
+        SeekRail(
+            fraction = { progress().fraction },
+            enabled = duration > 0,
+            onSeek = { f -> player?.seekTo((f * duration).toLong()) },
+            label = { f -> formatDuration((f * duration).toLong()) },
+            trackColor = Pl.tint(0.22f),
+            onGrab = {
+                preview = it
+                onGrab(it)
+            },
+        )
+        TimeRow(
+            preview?.let { (it * duration).toLong() } ?: now.positionMs,
+            duration,
+            Pl.tint(0.7f),
+            Modifier.align(Alignment.BottomStart),
+            grabbed = preview != null,
+        )
+    }
 }
 
 /**
- * Управление: перемешать, назад, пуск/пауза, вперёд, повтор. Значки стоят как
- * в макете (равные промежутки между значками, поля 28), но зоны нажатия не
- * меньше 44 dp, поэтому промежутки между зонами пересчитаны. Всё это — всегда
- * цвет акцента, VibeColorizer кнопки не красит. В «Моей волне» перемешивание
- * выключено, а повтор переключается «выкл ↔ трек».
+ * Управление: перемешать, назад, пуск/пауза, вперёд, повтор. Значки стоят с равными
+ * промежутками и полями 28, но зоны нажатия не меньше 44 dp, поэтому промежутки между
+ * зонами пересчитаны. VibeColorizer кнопки не красит: они всегда цвета акцента. В «Моей
+ * волне» перемешивание выключено, а повтор переключается «выкл ↔ трек».
  */
 @Composable
 internal fun PlayerControls(
@@ -376,7 +324,7 @@ internal fun PlayerControls(
     val edge = 22.dp
     val touch = 44.dp
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Промежуток между значками по макету: пять значков, поля 28 по бокам.
+        // Промежуток между значками: пять значков, поля 28 по бокам.
         val gap = (maxWidth - 56.dp - edge * 2 - skipSize * 2 - playSize) / 4
         // Между зонами нажатия: крайняя зона шире значка на 11 dp с каждой стороны.
         val outer = (gap + skipSize / 2 - 33.dp).coerceAtLeast(0.dp)
@@ -410,13 +358,6 @@ internal fun PlayerControls(
                 playing,
                 onClick = { player?.toggle() },
                 loading = buffering,
-                modifier = Modifier.shadow(
-                    16.dp,
-                    CircleShape,
-                    clip = false,
-                    ambientColor = Color.Transparent,
-                    spotColor = Pl.accent.copy(alpha = Pl.shadowAlpha(0.6f)),
-                ),
                 color = Pl.accentFill,
                 onColor = Pl.onAccent,
             )
@@ -433,42 +374,67 @@ internal fun PlayerControls(
     }
 }
 
-/** «Таблетка» на стекле под плеером: «Текст», «Очередь» (макет: 44 dp, поля 14 и 16, значок 18). */
+/** Кнопка нижнего ряда плеера: значок и подпись; без [showLabel] — квадратная 44 dp. */
 @Composable
-private fun GlassPill(label: String, @DrawableRes icon: Int, onClick: () -> Unit) {
+private fun GlassButton(
+    label: String,
+    @DrawableRes icon: Int,
+    onClick: () -> Unit,
+    showLabel: Boolean = false,
+    tint: Color = Pl.text,
+) {
+    val shape = RoundedCornerShape(11.dp)
     Row(
         Modifier
             .height(44.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f), CircleShape)
+            .then(if (showLabel) Modifier else Modifier.width(44.dp))
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.12f), shape)
+            .then(if (showLabel) Modifier else Modifier.semantics { contentDescription = label })
             .clickable(onClick = onClick)
-            .padding(start = 14.dp, end = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = if (showLabel) 14.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PlIcon(icon, 18.dp, Pl.text)
-        PlText(label, PlType.secondaryStrong, Pl.text)
+        PlIcon(icon, 18.dp, tint)
+        if (showLabel) PlText(label, PlType.secondaryStrong, Pl.text, maxLines = 1)
     }
 }
 
-/** Круглая кнопка на стекле без подписи, 44 dp, как «таблетки» рядом. */
+/**
+ * Нижний ряд: «Текст», «Очередь», «Мини-плеер» и «Устройства». Подписи у первых двух
+ * прячутся, когда ряд с ними не помещается по ширине (узкий экран, крупный шрифт).
+ */
 @Composable
-private fun GlassIconButton(
-    @DrawableRes icon: Int,
-    onClick: () -> Unit,
-    description: String = "Мини-плеер",
-    tint: Color = Pl.text,
+private fun PlayerBottomRow(
+    onLyrics: () -> Unit,
+    onQueue: () -> Unit,
+    onMiniPlayer: (() -> Unit)?,
+    onDevices: () -> Unit,
+    devicesTint: Color,
+    modifier: Modifier = Modifier,
 ) {
-    Box(
-        Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.12f), CircleShape)
-            .semantics { contentDescription = description }
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        PlIcon(icon, 20.dp, tint)
+    val measurer = rememberTextMeasurer()
+    val style = PlType.secondaryStrong
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val labels = with(density) {
+            (measurer.measure("Текст", style).size.width + measurer.measure("Очередь", style).size.width).toDp()
+        }
+        // Кнопка с подписью: поля 14, значок 18 и зазор 8; квадратные по 44; между кнопками 10.
+        val squares = if (onMiniPlayer != null) 2 else 1
+        val needed = labels + (14.dp * 2 + 18.dp + 8.dp) * 2 + 44.dp * squares + 10.dp * (squares + 1)
+        val showLabels = needed + 16.dp * 2 <= maxWidth
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            GlassButton("Текст", R.drawable.ic_lyrics, onLyrics, showLabels)
+            GlassButton("Очередь", R.drawable.ic_queue, onQueue, showLabels)
+            if (onMiniPlayer != null) GlassButton("Мини-плеер", R.drawable.ic_pip, onMiniPlayer)
+            // «Устройства»: слушать вместе.
+            GlassButton("Слушать вместе", R.drawable.ic_devices, onDevices, tint = devicesTint)
+        }
     }
 }
 
@@ -480,7 +446,7 @@ internal fun QualityBadge(label: String, onClick: () -> Unit) {
         Modifier
             .height(22.dp)
             .clip(shape)
-            .background(Color.White.copy(alpha = 0.12f), shape)
+            .background(Pl.tint(0.12f))
             .clickable(onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
@@ -522,11 +488,33 @@ internal fun MarqueeText(
 /** Смена обложки при смене трека, мс (`COVER` на десктопе). */
 internal const val COVER_FADE_MS = 260
 
+/** Раскладка плеера по высоте окна. */
+internal enum class PlayerLayout { Full, Compact, Scroll }
+
+/**
+ * Обычные телефоны — [PlayerLayout.Full], низкие — [PlayerLayout.Compact] с тесными отступами.
+ * Если и так обложка не встанет (альбомная ориентация, разделённый экран), плеер прокручивается.
+ * Крупный шрифт поднимает оба порога. [height] — высота без системных панелей, dp.
+ */
+internal fun playerLayout(height: Float, fontScale: Float): PlayerLayout {
+    val text = 110f * (fontScale - 1f).coerceAtLeast(0f)
+    return when {
+        height < 520f + text -> PlayerLayout.Scroll
+        height < 700f + text -> PlayerLayout.Compact
+        else -> PlayerLayout.Full
+    }
+}
+
+/** Наименьшая сторона обложки в плеере. */
+private val COVER_MIN = 96.dp
+
 @Composable
-fun FullPlayer(
+internal fun FullPlayer(
     queue: QueueHolder.State,
     player: PlayerController?,
     model: AppViewModel,
+    // Полёт обложки: открытие и закрытие плеера, в том числе под пальцем.
+    flight: CoverFlight,
     onClose: () -> Unit,
     // Меню трека просило открыть текст песни: плеер сразу показывает его и сообщает через [onLyricsShown].
     lyricsPending: Boolean = false,
@@ -542,8 +530,6 @@ fun FullPlayer(
     BackHandler(enabled = backEnabled, onBack = onClose)
     val links = rememberTrackLinks(track)
 
-    // Свайп вниз по плееру закрывает его: плеер едет за пальцем, под ним видно приложение.
-    val dismiss = rememberSwipeOffset()
     // Свайп по обложке: влево — следующий трек, вправо — предыдущий (как кнопки управления).
     val coverSwipe = rememberSwipeOffset()
     // VibeColorizer красит здесь только спектр; кнопки, перемотка и значки — акцент.
@@ -556,6 +542,10 @@ fun FullPlayer(
     var showSound by remember { mutableStateOf(false) }
     var showSync by remember { mutableStateOf(false) }
     var showShare by remember { mutableStateOf(false) }
+    // Пока тянут дорожку, всё, кроме обложки и самой дорожки, бледнеет.
+    var grabbed by remember { mutableStateOf(false) }
+    val fade = rememberGrabFade(grabbed)
+    val faded = { fade.value }
     val syncLinked = syncLinked()
     LaunchedEffect(lyricsPending) {
         if (lyricsPending) {
@@ -574,42 +564,66 @@ fun FullPlayer(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier
-            .dismissDownDraggable(dismiss, onClose)
+            // Свайп вниз закрывает плеер: лист идёт за пальцем, обложка летит обратно.
+            .flightPull(flight, onClose)
             .fillMaxSize()
-            .background(Color.Black)
             // Плеер лежит поверх вкладок: нажатия мимо кнопок не должны
             // проваливаться в список и нижнее меню под ним.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
-        CoverBackdrop(track, scrim = 0.45f)
+        val insets = WindowInsets.systemBars.asPaddingValues()
+        val free = maxHeight - insets.calculateTopPadding() - insets.calculateBottomPadding()
+        val layout = playerLayout(free.value, LocalDensity.current.fontScale)
+        val full = layout == PlayerLayout.Full
+        val scrolls = layout == PlayerLayout.Scroll
 
-        // Спектр внизу во всю ширину (макет: 66 dp, цвет акцента 40 %), над полосой жестов.
-        SpectrumBars(
-            tint.copy(alpha = 0.4f),
+        // Лист: фон и спектр выезжают снизу.
+        Box(Modifier.fillMaxSize().flightSheet(flight).background(Color.Black)) {
+            CoverBackdrop(track, scrim = 0.45f)
+            // Спектр внизу во всю ширину, над полосой навигации; в прокрутке ему нет места.
+            if (!scrolls) {
+                SpectrumBars(
+                    tint.copy(alpha = 0.42f),
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .fillMaxWidth()
+                        .height(VISUALIZER_HEIGHT),
+                    center = 0.5f,
+                )
+            }
+        }
+
+        Column(
             Modifier
-                .align(Alignment.BottomCenter)
+                .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
-                .fillMaxWidth()
-                .height(VISUALIZER_HEIGHT),
-        )
-
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Шапка 48 dp: стрелка слева, «ИГРАЕТ ИЗ» и источник по центру, «…» справа.
+                .then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+        ) {
+            // Шапка 48 dp: «вниз» слева, «Играет из» и источник по центру, справа «Поделиться» и «…».
             // Кнопка «…» есть всегда; переход к альбому или исполнителю закрывает плеер.
-            Box(Modifier.fillMaxWidth().height(48.dp).padding(start = 10.dp, end = 12.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .flightBlock(flight, faded)
+                    .padding(start = 10.dp, end = 12.dp),
+            ) {
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
                         .size(44.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(11.dp))
+                        .semantics { contentDescription = "Свернуть" }
                         .clickable(onClick = onClose),
                     contentAlignment = Alignment.Center,
                 ) {
                     PlIcon(R.drawable.ic_chevron_down, 28.dp, Pl.text)
                 }
-                // Справа «…», левее «Поделиться»; «Текст» из меню трека открывается поверх этого плеера.
+                // «Текст» из меню трека открывается поверх этого плеера.
                 androidx.compose.runtime.CompositionLocalProvider(
                     LocalOpenCurrentLyrics provides { showLyrics = true },
                 ) {
@@ -625,7 +639,8 @@ fun FullPlayer(
                         .align(Alignment.CenterEnd)
                         .offset(x = (-44).dp)
                         .size(40.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(Radius.control))
+                        .semantics { contentDescription = "Поделиться" }
                         .clickable { showShare = true },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -635,68 +650,74 @@ fun FullPlayer(
                     Modifier.align(Alignment.Center).padding(horizontal = 100.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    PlText(
-                        "ИГРАЕТ ИЗ",
-                        PlType.micro.copy(letterSpacing = 0.08.em),
-                        Color.White.copy(alpha = 0.6f),
-                    )
-                    Spacer(Modifier.height(1.dp))
+                    PlText("Играет из", PlType.caption, Color.White.copy(alpha = 0.6f), maxLines = 1)
                     PlText(queue.title, PlType.secondaryStrong, maxLines = 1)
                 }
             }
-            // Обложка: 24 dp под шапкой и 30 dp над названием, по ширине поля 32;
-            // на низком экране ужимается.
+            // Обложка: поля по 24; на низком экране ужимается, но не меньше 96 dp.
+            val coverTop = if (full) 20.dp else if (scrolls) 8.dp else 12.dp
+            val coverBottom = if (full) 24.dp else if (scrolls) 8.dp else 12.dp
             BoxWithConstraints(
                 Modifier
-                    .weight(1f)
+                    .then(
+                        if (scrolls) {
+                            Modifier.height(COVER_MIN + coverTop + coverBottom)
+                        } else {
+                            Modifier.weight(1f)
+                        },
+                    )
                     .fillMaxWidth()
-                    .padding(start = 32.dp, end = 32.dp, top = 24.dp, bottom = 30.dp),
+                    .padding(start = 24.dp, end = 24.dp, top = coverTop, bottom = coverBottom),
                 contentAlignment = Alignment.Center,
             ) {
-                val side = minOf(maxWidth, maxHeight)
-                Cover(
-                    track.coverUrl("600x600"),
-                    track.id,
-                    side,
-                    28.dp,
-                    Modifier.trackSwipe(
-                        coverSwipe,
-                        canPrevious = player != null,
-                        canNext = player != null,
-                        onPrevious = { player?.previous() },
-                        onNext = { player?.next() },
-                    ).shadow(
-                        32.dp,
-                        RoundedCornerShape(28.dp),
-                        clip = false,
-                        ambientColor = Color.Transparent,
-                        spotColor = Color.Black.copy(alpha = 0.5f),
-                    ),
-                )
+                val side = minOf(maxWidth, maxHeight).coerceAtLeast(COVER_MIN)
+                Box(Modifier.size(side).flightPlace(flight)) {
+                    Box(
+                        Modifier.trackSwipe(
+                            coverSwipe,
+                            canPrevious = player != null,
+                            canNext = player != null,
+                            onPrevious = { player?.previous() },
+                            onNext = { player?.next() },
+                        ),
+                    ) {
+                        // Скругление и тень рисует `flightCover`: они меняются по пути.
+                        Cover(
+                            track.coverUrl("600x600"),
+                            track.id,
+                            side,
+                            0.dp,
+                            Modifier.flightCover(flight, Radius.bigCover),
+                            fadeMs = COVER_FADE_MS,
+                            preview = track.coverUrl("100x100"),
+                        )
+                    }
+                }
             }
-            Column(Modifier.padding(horizontal = 28.dp)) {
+            Column(Modifier.fillMaxWidth().flightBlock(flight, faded).padding(horizontal = 24.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         MarqueeText(track.displayTitle, PlType.playerTitle, Pl.text, links.title)
-                        MarqueeText(track.artistNames, PlType.headline, Color.White.copy(alpha = 0.7f), links.artists)
+                        MarqueeText(track.artistNames, PlType.subhead, Color.White.copy(alpha = 0.78f), links.artists)
                     }
                     Spacer(Modifier.width(4.dp))
                     // «Не нравится»: работает только в «Моей волне», вне её серая и без нажатия (как на десктопе).
                     val inWave = queue.isWave
                     Box(
                         Modifier
-                            .offset(x = 4.dp)
+                            .offset(x = 5.dp)
                             .size(40.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(Radius.control))
+                            .semantics { contentDescription = "Не нравится" }
                             .then(if (inWave) Modifier.clickable { model.dislikeWaveTrack(player) } else Modifier),
                         contentAlignment = Alignment.Center,
                     ) {
-                        PlIcon(R.drawable.ic_dislike, 28.dp, if (inWave) Pl.text2 else Pl.textDisabled)
+                        PlIcon(R.drawable.ic_dislike, 26.dp, if (inWave) Pl.text2 else Pl.textDisabled)
                     }
-                    // Зона нажатия 40 dp шире значка 28: сдвиг, чтобы значок встал у поля 28.
-                    HeartButton(liked.contains(track.id), { model.toggleLike(track) }, 28.dp, Modifier.offset(x = 6.dp))
+                    // Зона нажатия 40 dp шире значка 26: сдвиг, чтобы значок встал у поля 24.
+                    HeartButton(liked.contains(track.id), { model.toggleLike(track) }, 26.dp, Modifier.offset(x = 7.dp))
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (full) 12.dp else 8.dp))
                 // Место под значок держим всегда, чтобы вёрстка не прыгала, пока качество неизвестно.
                 Row(
                     Modifier.height(22.dp),
@@ -708,40 +729,49 @@ fun FullPlayer(
                     if (FckCensor.hasReplacement(track.id)) ReplacedTag()
                     LinkTag(if (trackLink(track) == RowLink.Copy) RowLink.Copy else RowLink.Plain)
                 }
-                // Зона перемотки начинается на 8 dp выше дорожки: 18 по макету минус 8.
-                Spacer(Modifier.height(10.dp))
-                SeekSection(progress, player)
             }
-            Spacer(Modifier.height(12.dp))
-            PlayerControls(queue, player, playSize = 76.dp, skipSize = 34.dp)
-            Spacer(Modifier.height(32.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-            ) {
-                GlassPill("Текст", R.drawable.ic_lyrics) { showLyrics = true }
-                GlassPill("Очередь", R.drawable.ic_queue) { showQueue = true }
-                // Три таблетки с подписями не влезают на узкий экран: «Мини-плеер» — круглая кнопка.
-                if (onMiniPlayer != null) GlassIconButton(R.drawable.ic_pip, onMiniPlayer)
-                // «Устройства»: слушать вместе; горит акцентом, пока связь есть.
-                GlassIconButton(
-                    R.drawable.ic_devices,
-                    { showSync = true },
-                    description = "Слушать вместе",
-                    tint = if (syncLinked) Pl.accent else Pl.text,
-                )
+            Spacer(Modifier.height(if (full) 2.dp else 0.dp))
+            // Дорожка и время не бледнеют: по ним и целятся.
+            SeekSection(
+                { progress },
+                player,
+                Modifier.flightBlock(flight).padding(horizontal = 24.dp),
+                onGrab = { grabbed = it != null },
+            )
+            Spacer(Modifier.height(if (full) 8.dp else 4.dp))
+            Box(Modifier.flightBlock(flight, faded)) {
+                PlayerControls(queue, player, playSize = 72.dp, skipSize = 34.dp)
             }
-            // Под таблетками 25 dp и место под визуализатор спектра (рисуется выше, под колонкой).
-            Spacer(Modifier.height(VISUALIZER_HEIGHT + 25.dp))
+            Spacer(Modifier.height(if (full) 20.dp else 12.dp))
+            PlayerBottomRow(
+                onLyrics = { showLyrics = true },
+                onQueue = { showQueue = true },
+                onMiniPlayer = onMiniPlayer,
+                onDevices = { showSync = true },
+                // Горит акцентом, пока связь есть.
+                devicesTint = if (syncLinked) Pl.accent else Pl.text,
+                modifier = Modifier.flightBlock(flight, faded),
+            )
+            // Место под спектр (он рисуется на листе); в прокрутке спектра нет.
+            Spacer(
+                Modifier.height(
+                    when (layout) {
+                        PlayerLayout.Full -> VISUALIZER_HEIGHT + 20.dp
+                        PlayerLayout.Compact -> VISUALIZER_HEIGHT + 8.dp
+                        PlayerLayout.Scroll -> 12.dp
+                    },
+                ),
+            )
         }
 
-        // Текст песни проявляется с лёгким сдвигом снизу, 280 мс.
+        // Текст песни проявляется с лёгким сдвигом снизу, 220 мс; при закрытии плеера едет вместе с листом.
         AnimatedVisibility(
             visible = showLyrics,
-            enter = fadeIn(tween(280, easing = FastOutSlowInEasing)) +
-                slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it / 12 },
-            exit = fadeOut(tween(280, easing = FastOutSlowInEasing)) +
-                slideOutVertically(tween(280, easing = FastOutSlowInEasing)) { it / 12 },
+            modifier = Modifier.graphicsLayer { translationY = (1f - flight.open) * size.height },
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 12 },
+            exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 12 },
         ) {
             LyricsScreen(
                 queue = queue,
@@ -781,7 +811,7 @@ private fun ControlIcon(
     Box(
         Modifier
             .size(maxOf(44.dp, size))
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(11.dp))
             .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -804,13 +834,12 @@ internal fun SoundSheet(onDismiss: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {
             PlText(
                 "Настройки звука",
                 PlType.title,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
             )
             SoundSettingsContent()
         }
@@ -819,40 +848,10 @@ internal fun SoundSheet(onDismiss: () -> Unit) {
 
 // ----------------------------------------------------------------- очередь
 
-/** Метка раздела очереди: «СЕЙЧАС ИГРАЕТ» (микро, text3, трекинг 6 %). */
+/** Подпись раздела очереди. */
 @Composable
 private fun QueueLabel(text: String) {
-    PlText(
-        text,
-        PlType.micro.copy(letterSpacing = 0.06.em),
-        Pl.text3,
-        Modifier.padding(horizontal = 20.dp),
-    )
-}
-
-/** Чип «Перемешать» в шапке листа: 36 dp, рамка, значок 16; включённый — заливка. */
-@Composable
-private fun ShuffleChip(selected: Boolean, onClick: () -> Unit) {
-    val color = if (selected) Pl.bg else Pl.text
-    Row(
-        Modifier
-            .height(36.dp)
-            .clip(CircleShape)
-            .then(
-                if (selected) {
-                    Modifier.background(Pl.text, CircleShape)
-                } else {
-                    Modifier.border(1.dp, Pl.outline, CircleShape)
-                },
-            )
-            .clickable(onClick = onClick)
-            .padding(start = 12.dp, end = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PlIcon(R.drawable.ic_shuffle, 16.dp, color)
-        PlText("Перемешать", PlType.secondaryStrong, color, maxLines = 1)
-    }
+    PlText(text, PlType.caption, Pl.text2, Modifier.padding(horizontal = PAGE_INSET))
 }
 
 /**
@@ -877,6 +876,8 @@ private fun QueueSheet(
     LaunchedEffect(Unit) { if (server.days == null && !server.loading) model.loadHistory() }
 
     val now = queue.currentTrack()
+    // Позиция нужна только дорожке играющей строки: читается при рисовании.
+    val progress = rememberProgress(player, now)
     val next = remember(queue.current, queue.tracks, shuffle, repeat) {
         player?.nextIndex()?.let { queue.tracks.getOrNull(it) }
     }
@@ -900,7 +901,7 @@ private fun QueueSheet(
             Column(Modifier.fillMaxSize()) {
                 // Шапка: заголовок с подписью и «Перемешать» (в волне перемешивания нет).
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = PAGE_INSET),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -913,7 +914,9 @@ private fun QueueSheet(
                             maxLines = 1,
                         )
                     }
-                    if (!queue.isWave) ShuffleChip(shuffle) { player?.toggleShuffle() }
+                    if (!queue.isWave) {
+                        Choice("Перемешать", shuffle, { player?.toggleShuffle() }, icon = R.drawable.ic_shuffle)
+                    }
                 }
                 if (now == null) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -923,12 +926,12 @@ private fun QueueSheet(
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(top = 18.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp),
                     ) {
                         if (recent.isNotEmpty()) {
                             item(key = "recent-label") {
-                                QueueLabel("НЕДАВНО ИГРАЛИ")
-                                Spacer(Modifier.height(2.dp))
+                                QueueLabel("Недавно играли")
+                                Spacer(Modifier.height(4.dp))
                             }
                             items(recent, key = { "recent:${it.id}" }) { item ->
                                 QueueRow(
@@ -944,24 +947,21 @@ private fun QueueSheet(
                             item(key = "recent-gap") { Spacer(Modifier.height(16.dp)) }
                         }
                         item(key = "now") {
-                            QueueLabel("СЕЙЧАС ИГРАЕТ")
-                            Spacer(Modifier.height(6.dp))
+                            QueueLabel("Сейчас играет")
+                            Spacer(Modifier.height(4.dp))
                             QueueRow(
                                 now,
                                 current = true,
                                 soundOn = playing,
                                 onClick = {},
-                                modifier = Modifier
-                                    .padding(horizontal = 8.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Pl.surface3),
+                                played = { progress.value.fraction },
                             )
                         }
                         next?.let { upcoming ->
                             item(key = "next") {
                                 Spacer(Modifier.height(16.dp))
-                                QueueLabel("ДАЛЕЕ")
-                                Spacer(Modifier.height(2.dp))
+                                QueueLabel("Далее")
+                                Spacer(Modifier.height(4.dp))
                                 // Играем с этого трека, очередь не пересоздаётся.
                                 QueueRow(upcoming, current = false, soundOn = false, onClick = {
                                     // Один трек может стоять в очереди дважды: берём место «Следующего», а не первый такой же.
@@ -977,16 +977,16 @@ private fun QueueSheet(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(110.dp)
-                    .background(Brush.verticalGradient(listOf(Pl.surface1.copy(alpha = 0f), Pl.surface1))),
+                    .height(48.dp)
+                    .background(Brush.verticalGradient(listOf(Pl.popover.copy(alpha = 0f), Pl.popover))),
             )
         }
     }
 }
 
 /**
- * Строка очереди: обложка 48 (радиус 8), название и исполнитель, длительность.
- * Играющий трек: заглушка 60 % и столбики на обложке, название акцентом.
+ * Строка очереди 60 dp: обложка 44, название и исполнитель, длительность.
+ * Играющий трек: подсветка, столбики на обложке, название акцентом и дорожка снизу.
  */
 @Composable
 private fun QueueRow(
@@ -995,64 +995,73 @@ private fun QueueRow(
     soundOn: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    played: () -> Float = { 0f },
 ) {
     val link = trackLink(track)
     val ai = rememberIsAi(track)
     val links = rememberTrackLinks(track)
-    Row(
+    Box(
         modifier
             .fillMaxWidth()
-            .height(64.dp)
-            .then(if (!current) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(start = if (current) 8.dp else 16.dp, end = if (current) 12.dp else 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .height(60.dp)
+            .rowSurface(current)
+            .then(if (!current) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            Cover(track.artUrl("100x100"), track.id, 48.dp, 8.dp)
-            if (current) {
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.6f)),
-                )
-                EqBars(24.dp, Pl.accent, soundOn)
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                Cover(track.artUrl("100x100"), track.id, 44.dp, Radius.cover)
+                if (current) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(Radius.cover))
+                            .background(Color.Black.copy(alpha = 0.5f)),
+                    )
+                    EqBars(24.dp, Color.White, soundOn)
+                }
             }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PlText(
-                track.displayTitle,
-                if (current) PlType.bodyStrong else PlType.body,
-                when {
-                    current -> Pl.accent
-                    link != RowLink.Gone -> Pl.text
-                    else -> Pl.textDisabled
-                },
-                maxLines = 1,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (track.explicit) ExplicitBadge()
-                if (ai) AiTag()
-                if (FckCensor.hasReplacement(track.id)) ReplacedTag()
-                LinkTag(link)
-                PlText(
-                    track.artistNames,
-                    PlType.secondary,
-                    if (link != RowLink.Gone) Pl.text2 else Pl.textDisabled,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false).then(links.artists),
-                )
-            }
-        }
-        track.durationMs?.let {
             Spacer(Modifier.width(12.dp))
-            PlText(
-                formatDuration(it),
-                PlType.caption.copy(fontFeatureSettings = "tnum"),
-                Pl.text3,
-                textAlign = TextAlign.End,
-            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                PlText(
+                    track.displayTitle,
+                    PlType.bodyMedium,
+                    when {
+                        current -> Pl.accentText
+                        link != RowLink.Gone -> Pl.text
+                        else -> Pl.textDisabled
+                    },
+                    maxLines = 1,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (track.explicit) ExplicitBadge()
+                    if (ai) AiTag()
+                    if (FckCensor.hasReplacement(track.id)) ReplacedTag()
+                    LinkTag(link)
+                    PlText(
+                        track.artistNames,
+                        PlType.secondary,
+                        if (link != RowLink.Gone) Pl.text2 else Pl.textDisabled,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f, fill = false).then(links.artists),
+                    )
+                }
+            }
+            track.durationMs?.let {
+                Spacer(Modifier.width(12.dp))
+                PlText(
+                    formatDuration(it),
+                    PlType.caption.copy(fontFeatureSettings = "tnum"),
+                    Pl.text3,
+                    textAlign = TextAlign.End,
+                )
+            }
+        }
+        // Дорожка начинается под названием: поле 10, обложка 44, зазор 12.
+        if (current) {
+            ThinRail(played, Modifier.align(Alignment.BottomStart).padding(start = 66.dp, end = 10.dp, bottom = 3.dp))
         }
     }
 }

@@ -2,13 +2,6 @@ package ru.plastinka.ui
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -28,6 +21,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.derivedStateOf
@@ -252,7 +246,18 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
         selectTab(target)
         showPlayer = false
     }
+    // Полноэкранный плеер открывается полётом обложки; он в композиции, пока виден хоть краем.
+    val flight = rememberCoverFlight()
+    val playerShown = showPlayer && hasTrack
+    LaunchedEffect(playerShown) { flight.settle(playerShown) }
+    // На вкладке «Волна» мини-плеер заменяет сам экран волны, когда он показывает трек:
+    // тогда и обложка вылетает из него.
+    val waveStarting by model.waveStarting.collectAsStateWithLifecycle()
+    val waveError by model.waveError.collectAsStateWithLifecycle()
+    val onWave = tab == 0 && waveScreenShowsTrack(queue, waveStarting, waveError != null)
+    SideEffect { flight.from = if (onWave) FlightFrom.Wave else FlightFrom.Mini }
     androidx.compose.runtime.CompositionLocalProvider(
+        LocalCoverFlight provides flight,
         LocalOpenRoute provides openRoute,
         LocalAppModel provides model,
         LocalPlayed provides played,
@@ -313,11 +318,8 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
                 }
                 // Мини-плеер над нижним меню. Под полноэкранным плеером его не прячем:
                 // плеер закрывает всё окно, а список под ним не должен менять высоту.
-                // На вкладке «Волна» мини-плеер заменяет сам экран волны, когда он показывает трек.
-                val waveStarting by model.waveStarting.collectAsStateWithLifecycle()
-                val waveError by model.waveError.collectAsStateWithLifecycle()
                 queue.currentTrack()?.let { track ->
-                    AnimatedVisibility(visible = !(tab == 0 && waveScreenShowsTrack(queue, waveStarting, waveError != null))) {
+                    AnimatedVisibility(visible = !onWave) {
                         MiniPlayer(
                             track = track,
                             player = player,
@@ -333,24 +335,18 @@ private fun MainScreen(library: LibraryUi, model: AppViewModel) {
                     onSelect = selectTab,
                 )
             }
-            // Плеер выезжает снизу и проявляется, 320 мс (как FULLSCREEN на десктопе).
-            AnimatedVisibility(
-                visible = showPlayer && hasTrack,
-                enter = slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it } +
-                    fadeIn(tween(320, easing = FastOutSlowInEasing)),
-                exit = slideOutVertically(tween(320, easing = FastOutSlowInEasing)) { it } +
-                    fadeOut(tween(320, easing = FastOutSlowInEasing)),
-            ) {
+            if (playerShown || flight.visible) {
                 // Фон плеера — затемнённая обложка, поэтому он тёмный при любой теме окна.
                 PlDarkScope {
                     FullPlayer(
                         queue = queue,
                         player = player,
                         model = model,
+                        flight = flight,
                         onClose = { showPlayer = false },
                         lyricsPending = lyricsPending,
                         onLyricsShown = { lyricsPending = false },
-                        backEnabled = transition.targetState == EnterExitState.Visible,
+                        backEnabled = playerShown,
                         onMiniPlayer = if (pipSupported) {
                             { Pip.enter(activity, playing, likedNow) }
                         } else {

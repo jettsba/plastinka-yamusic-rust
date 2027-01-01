@@ -149,12 +149,6 @@ object ThemeState {
     fun tone(systemDark: Boolean): Tone = mode.tone(systemDark)
 }
 
-/** Цвет значка или текста на произвольном фоне: по яркости, как на акценте. */
-fun onColorFor(background: Color): Color {
-    val luma = 0.299f * background.red + 0.587f * background.green + 0.114f * background.blue
-    return if (luma > 0.6f) Pl.darkText else Color.White
-}
-
 private fun rgbColor(rgb: Int) = Color(0xFF000000.toInt() or (rgb and 0xFFFFFF))
 
 /** Цвета одного тона одной палитры плюс оттенки акцента, посчитанные под неё. */

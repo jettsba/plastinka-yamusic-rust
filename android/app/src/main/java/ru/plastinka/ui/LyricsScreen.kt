@@ -156,6 +156,10 @@ internal fun LyricsScreen(
         }
     }
     val progress by rememberProgress(player, track)
+    // Пока тянут дорожку, строки и кнопки бледнеют: видно только место в песне.
+    var grabbed by remember { mutableStateOf(false) }
+    val fade = rememberGrabFade(grabbed)
+    val faded = Modifier.graphicsLayer { alpha = fade.value }
     // Свайп вниз закрывает текст (не весь плеер): за пальцем едет сам экран текста.
     val dismiss = rememberSwipeOffset()
     val fling = with(LocalDensity.current) { SWIPE_FLING_VELOCITY.toPx() }
@@ -174,7 +178,7 @@ internal fun LyricsScreen(
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Шапка: «вниз», мини-обложка, название и исполнитель, сердце.
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp).height(44.dp).padding(start = 10.dp, end = 12.dp),
+                faded.fillMaxWidth().padding(top = 8.dp).height(44.dp).padding(start = 10.dp, end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -195,7 +199,7 @@ internal fun LyricsScreen(
 
             // Строки растворяются маской прозрачности самих строк, а не плашкой поверх фона:
             // фон под текстом и кнопками един.
-            Box(Modifier.weight(1f).fillMaxWidth().fadeEdges(LYRICS_FADE_TOP, LYRICS_FADE_BOTTOM)) {
+            Box(faded.weight(1f).fillMaxWidth().fadeEdges(LYRICS_FADE_TOP, LYRICS_FADE_BOTTOM)) {
                 when (val ui = state) {
                     LyricsUi.Loading -> Box(Modifier.align(Alignment.Center)) { LoadingBox() }
                     is LyricsUi.Failed -> Box(Modifier.align(Alignment.Center)) {
@@ -232,7 +236,7 @@ internal fun LyricsScreen(
             Column(Modifier.padding(horizontal = 28.dp)) {
                 // Строка подписи держит высоту всегда: вёрстка не прыгает при загрузке.
                 // 40 dp — зона нажатия ссылки «Открыть».
-                Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(faded.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
                     found?.let { lyrics ->
                         PlText(lyricsSourceLabel(lyrics), PlType.caption, Color.White.copy(alpha = 0.72f), maxLines = 1)
                         // Ссылка на страницу песни (только Genius); адрес проверяется ещё раз.
@@ -251,11 +255,11 @@ internal fun LyricsScreen(
                         }
                     }
                 }
-                SeekSection(progress, player)
+                SeekSection({ progress }, player, onGrab = { grabbed = it != null })
             }
             Spacer(Modifier.height(12.dp))
             // Кнопки всегда цвета акцента: VibeColorizer их не красит.
-            PlayerControls(queue, player, playSize = 60.dp, skipSize = 28.dp)
+            Box(faded) { PlayerControls(queue, player, playSize = 60.dp, skipSize = 28.dp) }
             Spacer(Modifier.height(35.dp))
         }
     }

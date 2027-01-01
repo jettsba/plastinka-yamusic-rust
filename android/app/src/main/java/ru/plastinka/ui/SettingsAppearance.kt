@@ -145,8 +145,6 @@ private fun SpectrumPreview() {
         SpectrumBars(
             color = Pl.accent.copy(alpha = 0.7f),
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(start = 12.dp, end = 12.dp, top = 10.dp),
-            barWidth = 4.dp,
-            gap = 3.dp,
             idleDemo = true,
         )
     }

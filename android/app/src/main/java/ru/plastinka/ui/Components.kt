@@ -563,9 +563,19 @@ fun Cover(
     modifier: Modifier = Modifier,
     /** Длительность плавной смены картинки, мс (`COVER` 260 мс на десктопе); 0 — без перехода. */
     fadeMs: Int = 0,
+    /** Картинка под основной: уже загруженная маленькая копия, пока грузится большая. */
+    preview: String? = null,
 ) {
     val shape = RoundedCornerShape(radius)
     Box(modifier.size(size).clip(shape).background(coverPlaceholder(seed), shape)) {
+        if (preview != null) {
+            AsyncImage(
+                model = preview,
+                contentDescription = null,
+                modifier = Modifier.size(size),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
         if (url != null) {
             AsyncImage(
                 model = fadingCover(url, fadeMs),

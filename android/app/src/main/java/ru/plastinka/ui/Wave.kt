@@ -279,8 +279,6 @@ private val ARTISTS_HEIGHT = 22.dp
 private val TAGS_GAP = 6.dp
 private val TAGS_HEIGHT = 22.dp
 private val SEEK_GAP = 4.dp
-private val RAIL_HEIGHT = 40.dp
-private val TIME_HEIGHT = 16.dp
 private val CONTROLS_GAP = 6.dp
 private val CONTROLS_HEIGHT = 64.dp
 private val NEXT_GAP = 12.dp
@@ -290,7 +288,7 @@ private val SPECTRUM_HEIGHT = 56.dp
 
 /** Всё, кроме обложки и спектра. */
 private val PLAYING_REST = TOP_GAP + TOP_BAR_HEIGHT + COVER_GAP + TITLE_GAP + TITLE_HEIGHT + ARTISTS_HEIGHT +
-    TAGS_GAP + TAGS_HEIGHT + SEEK_GAP + RAIL_HEIGHT + TIME_HEIGHT + CONTROLS_GAP + CONTROLS_HEIGHT +
+    TAGS_GAP + TAGS_HEIGHT + SEEK_GAP + SEEK_HEIGHT + CONTROLS_GAP + CONTROLS_HEIGHT +
     NEXT_GAP + NEXT_HEIGHT + BOTTOM_GAP
 
 @Composable
@@ -358,7 +356,9 @@ private fun WavePlaying(
                 )
                 Spacer(Modifier.height(COVER_GAP))
                 Box(
+                    // Отсюда вылетает обложка полноэкранного плеера.
                     Modifier
+                        .flightSource(LocalCoverFlight.current, FlightFrom.Wave, Radius.bigCover) { coverScale.value }
                         .trackSwipe(
                             coverSwipe,
                             canPrevious = player != null && canPrevious,
@@ -413,7 +413,12 @@ private fun WavePlaying(
                     if (FckCensor.hasReplacement(track.id)) ReplacedTag()
                 }
                 Spacer(Modifier.height(SEEK_GAP))
-                WaveSeek(progress, player, onGrab = { grabbed = it })
+                SeekSection(
+                    { progress.value },
+                    player,
+                    Modifier.padding(horizontal = 32.dp),
+                    onGrab = { grabbed = it != null },
+                )
                 Spacer(Modifier.height(CONTROLS_GAP))
                 // Ряд 3 + Play + 3 в обоих режимах, половины зеркальны: «Не нравится», перемешивание,
                 // «Назад», Play, «Вперёд», повтор, «Нравится». Половины равной ширины (weight 1): Play
@@ -534,41 +539,6 @@ private fun WavePlaying(
         }
     }
     if (showSound) SoundSheet(onDismiss = { showSound = false })
-}
-
-/**
- * Дорожка и время под ней: слева текущее (пока тянут — время точки), справа длительность.
- * [progress] читается здесь и в отрисовке дорожки, а не на всём экране.
- */
-@Composable
-private fun WaveSeek(progress: State<Progress>, player: PlayerController?, onGrab: (Boolean) -> Unit) {
-    var grab by remember { mutableStateOf<Float?>(null) }
-    val fraction = remember(progress) { { progress.value.fraction } }
-    val duration = progress.value.durationMs
-    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp)) {
-        SeekRail(
-            fraction = fraction,
-            enabled = duration > 0,
-            onSeek = { f ->
-                val total = progress.value.durationMs
-                if (total > 0) player?.seekTo((f * total).toLong())
-            },
-            label = { share -> formatDuration((share * duration).toLong()) },
-            onGrab = {
-                grab = it
-                onGrab(it != null)
-            },
-        )
-        val held = grab
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            PlText(
-                formatDuration(held?.let { (it * duration).toLong() } ?: progress.value.positionMs),
-                (if (held != null) PlType.captionStrong else PlType.caption).copy(fontFeatureSettings = "tnum"),
-                if (held != null) Pl.text else Pl.text2,
-            )
-            PlText(formatDuration(duration), PlType.caption.copy(fontFeatureSettings = "tnum"), Pl.text2)
-        }
-    }
 }
 
 /** Play экрана волны: без заливки, только значок акцентом; при ожидании сети вокруг него ободок. */
