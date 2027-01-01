@@ -45,7 +45,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use iced::animation::Animation;
-use iced::widget::{column, container, row, stack};
+#[cfg(not(target_os = "macos"))]
+use iced::widget::row;
+use iced::widget::{column, container, stack};
 use iced::window;
 use iced::{Element, Length, Size, Subscription, Task, keyboard};
 
@@ -148,16 +150,18 @@ fn test_window(mut settings: window::Settings) -> window::Settings {
 /// прозрачный и без текста, а содержимое лежит под ним: окно выглядит
 /// «без рамки», а слева сверху остаются настоящие кнопки macOS (закрыть,
 /// свернуть, полноэкранный режим). Сдвинуть их winit не умеет.
+#[cfg(target_os = "macos")]
 fn main_platform_specific() -> window::settings::PlatformSpecific {
     window::settings::PlatformSpecific {
-        #[cfg(target_os = "macos")]
         title_hidden: true,
-        #[cfg(target_os = "macos")]
         titlebar_transparent: true,
-        #[cfg(target_os = "macos")]
         fullsize_content_view: true,
-        ..platform_specific()
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_platform_specific() -> window::settings::PlatformSpecific {
+    platform_specific()
 }
 
 /// Иконка окна (заголовок, панель задач, Alt+Tab). Без неё — системная.
