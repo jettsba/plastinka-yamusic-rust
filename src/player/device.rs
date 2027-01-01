@@ -41,11 +41,12 @@ pub fn retry_delay(failures: u32) -> Duration {
 /// поток). На Linux `DeviceBusy` (EAGAIN) тоже безвреден: цикл ALSA повторяет
 /// запрос сам. На Windows после любой ошибки поток cpal завершается.
 pub fn is_loss(kind: CpalErrorKind) -> bool {
-    match kind {
-        CpalErrorKind::Xrun | CpalErrorKind::RealtimeDenied | CpalErrorKind::DeviceChanged => false,
-        CpalErrorKind::DeviceBusy => cfg!(windows),
-        _ => true,
-    }
+    let harmless = matches!(
+        kind,
+        CpalErrorKind::Xrun | CpalErrorKind::RealtimeDenied | CpalErrorKind::DeviceChanged
+    );
+    let busy = matches!(kind, CpalErrorKind::DeviceBusy);
+    !harmless && (!busy || cfg!(windows))
 }
 
 /// Открытое устройство вместе с флагом потери: у каждого свой, поэтому
