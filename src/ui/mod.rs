@@ -200,6 +200,8 @@ const OFFLINE_RETRY: Duration = Duration::from_secs(10);
 /// Сколько показывать «Скопировано» и всплывающее сообщение.
 const COPIED_FOR: Duration = Duration::from_secs(2);
 const TOAST_FOR: Duration = Duration::from_secs(6);
+/// Как часто писать изменённую громкость.
+const VOLUME_SAVE_AFTER: Duration = Duration::from_secs(1);
 /// Сколько ждать отзыва несохранённого токена при закрытии окна.
 const REVOKE_ON_CLOSE: Duration = Duration::from_secs(3);
 /// Сколько при выходе ждём выгрузки статистики в DataSync.
@@ -582,6 +584,7 @@ pub enum Message {
         SyncConfig,
         Option<PathBuf>,
         WhatsNewStart,
+        library::VolumePrefs,
     ),
     ToggleSidebar,
     SetAccent(theme::Accent),
@@ -630,6 +633,8 @@ pub enum Message {
     /// Пользователь разрешил Slopless ставить «Не нравится».
     AllowDislike,
     PrefsSaved(Result<(), Failure>),
+    /// Пора записать изменённую громкость (см. [`VOLUME_SAVE_AFTER`]).
+    SaveVolume,
 
     OpenDialog(Dialog),
     CloseDialog,
@@ -684,6 +689,10 @@ pub struct App {
     sidebar: Animation<bool>,
     /// Вид меню и внешний вид. Запоминаются в `config.toml`.
     prefs: Prefs,
+    /// Громкость и «без звука»: переживают выход из аккаунта и из программы.
+    volume: library::VolumePrefs,
+    /// Громкость изменилась и ещё не записана.
+    volume_unsaved: bool,
     /// Палитра своего акцента в настройках.
     palette: palette::State,
     /// Раздел и запрос на экране настроек (в `config.toml` не пишется).
@@ -786,6 +795,8 @@ impl App {
             page: anim::entering(anim::PAGE, now),
             sidebar: anim::settled(false, anim::PANEL),
             prefs: Prefs::default(),
+            volume: library::VolumePrefs::default(),
+            volume_unsaved: false,
             discord: None,
             discord_app_id: String::new(),
             discord_override: None,
@@ -846,6 +857,7 @@ impl App {
                     config.sync.clone(),
                     config.download_dir.clone().map(PathBuf::from),
                     WhatsNewStart::from_config(&config),
+                    library::VolumePrefs::from_config(&config),
                 )
             }),
         ]);
@@ -922,6 +934,7 @@ impl App {
             self.sync_discord();
             self.sync_media();
             self.sync_tray();
+            self.sync_volume();
             Task::batch([task, self.sync_together()])
         } else {
             task
@@ -950,6 +963,19 @@ impl App {
             self.toast = None;
         }
         task
+    }
+
+    /// Замечает новую громкость, откуда бы она ни пришла (ползунок, колесо,
+    /// кнопка, системный плеер). Пишет её таймер, см. [`VOLUME_SAVE_AFTER`].
+    fn sync_volume(&mut self) {
+        let Screen::Main(library) = &self.screen else {
+            return;
+        };
+        let volume = library.volume_prefs();
+        if volume != self.volume {
+            self.volume = volume;
+            self.volume_unsaved = true;
+        }
     }
 
     /// Отдаёт задаче Discord RPC, что сейчас играет. Задача сама решает, что
@@ -1287,6 +1313,12 @@ impl App {
                     self.with_window(|id| window::mode(id).map(Message::WindowMode)),
                 ]);
             }
+            Message::SaveVolume => {
+                // Пока сообщение шло, громкость могли уже записать.
+                if self.volume_unsaved {
+                    return self.save_prefs();
+                }
+            }
             Message::Minimized(state) => {
                 self.minimized = state.unwrap_or(false);
                 self.apply_paused();
@@ -1480,7 +1512,13 @@ impl App {
                 sync,
                 download_dir,
                 whats_new,
+                volume,
             ) => {
+                // Из файла: записывать обратно нечего.
+                self.volume = volume;
+                if let Screen::Main(library) = &mut self.screen {
+                    library.set_volume(volume);
+                }
                 let whats_new = self.whats_new_start(whats_new);
                 self.discord_override = discord_override;
                 self.genius_override = genius_override;
@@ -1992,6 +2030,9 @@ impl App {
     /// Пишет настройки. Пока идёт запись, новая не начинается: иначе старая
     /// могла бы закончиться позже и затереть новые значения.
     fn save_prefs(&mut self) -> Task<Message> {
+        // Громкость уйдёт с этой записью. Снимаем и тогда, когда писать нельзя:
+        // иначе таймер тикал бы вечно.
+        self.volume_unsaved = false;
         // С фальшивым токеном окно в `config.toml` не пишет.
         if storage::test_hooks_active() {
             return Task::none();
@@ -2003,7 +2044,7 @@ impl App {
         self.saving = true;
         Task::perform(
             save_prefs(
-                self.prefs,
+                (self.prefs, self.volume),
                 self.plugins.clone(),
                 self.eq.clone(),
                 self.wave_settings.clone(),
@@ -2120,13 +2161,15 @@ impl App {
         };
         // Собеседник узнаёт о выходе (`bye shutdown`), служба останавливается.
         self.sync = None;
+        // Статус, Discord и прочее после этого заново не заводятся.
+        self.closing = true;
         // Мини-плеер закрывается вместе с главным окном: положение
-        // запоминается до выхода.
-        if self.mini.take().is_some() {
+        // запоминается до выхода. Так же и не записанная ещё громкость.
+        let mini = self.mini.take().is_some();
+        if mini || self.volume_unsaved {
             // Выходим только после записи: иначе выход оборвёт её.
             return self.save_prefs().chain(after);
         }
-        self.closing = true;
         if uploading {
             // Выход придёт сообщением `Exit` и закончит остальное (отзыв токена).
             return after;
@@ -2660,6 +2703,7 @@ impl App {
         );
         let mut library = library;
         library.set_dpi(self.dpi);
+        library.set_volume(self.volume);
         library.set_sound(self.prefs.quality, self.prefs.normalize);
         library.set_lyrics_lrclib(self.prefs.lyrics_lrclib);
         library.set_history_sync(self.prefs.history_sync);
@@ -2812,6 +2856,10 @@ impl App {
         // Автопроверка обновлений раз в 6 часов (первая — при запуске).
         if self.auto_update_on() {
             subscriptions.push(iced::time::every(UPDATE_EVERY).map(|_| Message::UpdateAuto));
+        }
+        // Новую громкость пишем не на каждое движение ползунка.
+        if self.volume_unsaved {
+            subscriptions.push(iced::time::every(VOLUME_SAVE_AFTER).map(|_| Message::SaveVolume));
         }
         // Окно не на виду: один раз, чуть погодя, отдаём системе память.
         if self.trim_due() {
@@ -3234,9 +3282,9 @@ fn plugin_settings(config: &Config) -> PluginSettings {
     PluginSettings::from_config(&config.plugins)
 }
 
-/// Запоминает вид меню, внешний вид, плагины и эквалайзер. Остальные настройки не трогает.
+/// Запоминает вид меню, внешний вид, громкость, плагины и эквалайзер. Остальные настройки не трогает.
 async fn save_prefs(
-    prefs: Prefs,
+    (prefs, volume): (Prefs, library::VolumePrefs),
     plugins: PluginSettings,
     eq: EqState,
     wave_settings: api::WaveSettings,
@@ -3248,6 +3296,7 @@ async fn save_prefs(
     storage::blocking(move || {
         Config::update(&path, |config| {
             prefs.write(config);
+            volume.write(config);
             plugins.write(&mut config.plugins);
             config.set_equalizer(&eq);
             wave_settings.write(&mut config.wave_settings);

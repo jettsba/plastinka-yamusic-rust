@@ -27,6 +27,9 @@ mod together;
 mod track_menu;
 #[cfg(test)]
 mod trim_tests;
+mod volume;
+#[cfg(test)]
+mod volume_tests;
 mod wave;
 #[cfg(test)]
 mod window_click_tests;
@@ -87,6 +90,7 @@ pub use plugins::Msg as PluginMsg;
 use plugins::{PluginIo, Replace};
 pub use together::Msg as TogetherMsg;
 pub use track_menu::Msg as TrackMenuMsg;
+pub use volume::VolumePrefs;
 pub use wave::Msg as WaveMsg;
 use wave::{Leave, Wave};
 
@@ -318,8 +322,8 @@ fn extras_fit(room: f32, fullscreen: bool, badge: Option<StreamInfo>) -> ExtrasF
 pub fn player_insets(sidebar: f32) -> (f32, f32) {
     (sidebar, 0.0)
 }
-/// Громкость при запуске.
-const START_VOLUME: f32 = 0.7;
+/// Громкость до того, как прочитаны настройки.
+const START_VOLUME: f32 = volume::START_PERCENT as f32 / 100.0;
 /// Раздел, с которого открывается окно после входа: «Моя волна», как в
 /// официальном клиенте. Волна сама не запускается — только её экран.
 const START_SECTION: Section = Section::Wave;

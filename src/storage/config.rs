@@ -112,6 +112,12 @@ pub struct Config {
     /// по умолчанию нет.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
     pub download_dir: Option<String>,
+    /// Громкость прошлого запуска в процентах, 0–100.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub volume: Option<i64>,
+    /// Звук был выключен кнопкой.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient")]
+    pub muted: Option<bool>,
     /// Выбор в меню «Моей волны» (таблица `[wave_settings]`). Только у нас, в
     /// аккаунт не пишется.
     #[serde(
@@ -1029,6 +1035,32 @@ listen_sync = \"нет\"
         assert_eq!(normalize_scale(113), 125);
         assert_eq!(normalize_scale(150), 150);
         assert_eq!(normalize_scale(199), 200);
+    }
+
+    #[test]
+    fn volume_is_lenient_and_skipped_when_unset() {
+        let text = toml::to_string(&Config::default()).unwrap();
+        assert!(
+            !text.contains("volume") && !text.contains("muted"),
+            "{text}"
+        );
+
+        let path = temp_config_path();
+        Config::update(&path, |config| {
+            config.volume = Some(30);
+            config.muted = Some(true);
+        })
+        .unwrap();
+        let loaded = Config::load(&path).unwrap();
+        assert_eq!((loaded.volume, loaded.muted), (Some(30), Some(true)));
+        if let Some(dir) = path.parent() {
+            let _ = fs::remove_dir_all(dir);
+        }
+
+        let broken: Config =
+            toml::from_str("volume = \"громко\"\nmuted = 5\nsidebar_collapsed = true").unwrap();
+        assert_eq!((broken.volume, broken.muted), (None, None));
+        assert!(broken.sidebar_collapsed);
     }
 
     #[test]
