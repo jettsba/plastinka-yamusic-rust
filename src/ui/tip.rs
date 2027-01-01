@@ -23,7 +23,7 @@ use super::anim;
 use super::theme::{self, Style};
 
 /// Сколько курсор стоит на месте, прежде чем подсказка начнёт проявляться.
-const DELAY: Duration = Duration::from_millis(300);
+const DELAY: Duration = Duration::from_millis(450);
 /// Появление и уход.
 const FADE: Duration = Duration::from_millis(160);
 /// На сколько подсказка подъезжает, пока проявляется.
