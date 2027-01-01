@@ -35,9 +35,11 @@ mod rail;
 mod scroll;
 mod settings;
 mod theme;
+mod timeline;
 mod trim;
 mod updates;
 mod visualizer;
+mod wheel;
 mod widgets;
 mod win_dpi;
 
@@ -330,6 +332,8 @@ pub struct Prefs {
     /// Масштаб окна, проценты.
     pub scale: u32,
     pub visualizer: bool,
+    /// Перемотка по верхнему краю плеера, а не под кнопками.
+    pub timeline_top: bool,
     /// Проверять обновления автоматически (по умолчанию нет).
     pub auto_update: bool,
     /// Крестик прячет окно в трей (если трей есть).
@@ -363,6 +367,7 @@ impl Default for Prefs {
             theme_mode: theme::ThemeMode::default(),
             scale: config::SCALE_DEFAULT,
             visualizer: true,
+            timeline_top: false,
             auto_update: false,
             close_to_tray: true,
             history_sync: true,
@@ -398,6 +403,7 @@ impl Prefs {
                 .unwrap_or_default(),
             scale: config.scale_percent(),
             visualizer: config.visualizer.unwrap_or(true),
+            timeline_top: config.player_timeline_top.unwrap_or(false),
             auto_update: config.auto_update.unwrap_or(false),
             close_to_tray: config.close_to_tray.unwrap_or(true),
             history_sync: config.history_sync.unwrap_or(true),
@@ -445,6 +451,7 @@ impl Prefs {
         config.theme_mode = Some(self.theme_mode.key().to_owned());
         config.scale = Some(i64::from(self.scale));
         config.visualizer = Some(self.visualizer);
+        config.player_timeline_top = Some(self.timeline_top);
         config.auto_update = Some(self.auto_update);
         config.close_to_tray = Some(self.close_to_tray);
         config.history_sync = Some(self.history_sync);
@@ -604,6 +611,8 @@ pub enum Message {
     OpenWhatsNew,
     Zoom(Zoom),
     ToggleVisualizer,
+    /// Перемотка по верхнему краю плеера.
+    SetTimelineTop(bool),
     /// Автопроверка обновлений: переключатель, таймер и запуск.
     ToggleAutoUpdate,
     UpdateAuto,
@@ -758,6 +767,7 @@ pub struct App {
 
 impl App {
     fn boot() -> (Self, Task<Message>) {
+        wheel::detect();
         let cache_dir = AppDirs::discover()
             .ok()
             .map(|dirs| dirs.cache_dir().to_path_buf());
@@ -1726,6 +1736,12 @@ impl App {
                 };
                 return self.change_prefs(prefs);
             }
+            Message::SetTimelineTop(timeline_top) => {
+                return self.change_prefs(Prefs {
+                    timeline_top,
+                    ..self.prefs
+                });
+            }
             Message::ToggleAutoUpdate => {
                 let prefs = Prefs {
                     auto_update: !self.prefs.auto_update,
@@ -2372,11 +2388,21 @@ impl App {
             key,
             physical_key,
             modifiers,
+            repeat,
             ..
         } = event
         else {
             return Task::none();
         };
+        // Пробел — пауза и продолжение из любого раздела. В поле ввода он
+        // печатается и сюда не доходит, а зажатый не щёлкает паузой.
+        if key == keyboard::Key::Named(keyboard::key::Named::Space) && modifiers.is_empty() {
+            return if repeat {
+                Task::none()
+            } else {
+                self.handle(Message::Media(media_controls::Command::Toggle))
+            };
+        }
         // Ctrl + F — по физической клавише, чтобы работало в любой
         // раскладке (в русской это «а»).
         if modifiers.command()

@@ -65,7 +65,9 @@ use super::rail;
 use super::scroll;
 use super::settings::{self, controls};
 use super::theme::{self, Style};
+use super::timeline;
 use super::visualizer::{self, Analyzer};
+use super::wheel;
 use super::widgets::{self, CoverArt, Kind, Size};
 use super::{Failure, FailureKind, Moment, Prefs};
 use crate::api::{
@@ -225,8 +227,6 @@ const PLAYER_SIDE: f32 = PAGE_GAP + PLAYER_PAD;
 /// Обложка в плеере и её скругление.
 const PLAYER_COVER: f32 = 56.0;
 const PLAYER_COVER_RADIUS: f32 = 8.0;
-/// Высота области перемотки: линия тонкая, а попасть в неё должно быть легко.
-const SEEK_HEIGHT: f32 = 18.0;
 /// Насколько бледнеют название и кнопки, пока тянут дорожку.
 const SEEK_FADE: f32 = 0.75;
 
@@ -413,8 +413,6 @@ const START_VOLUME: f32 = volume::START_PERCENT as f32 / 100.0;
 /// Раздел, с которого открывается окно после входа: «Моя волна», как в
 /// официальном клиенте. Волна сама не запускается — только её экран.
 const START_SECTION: Section = Section::Wave;
-/// Шаг громкости колесом мыши над плеером.
-const VOLUME_STEP: f32 = 0.05;
 /// «Назад» дальше этой секунды трека возвращает к его началу.
 const RESTART_AFTER: f32 = 3.0;
 /// Сколько неиграющих треков подряд пропускать самим.
@@ -666,6 +664,22 @@ impl Player {
     fn set_position(&mut self, seconds: f32) {
         self.position = seconds;
         self.position_at = Instant::now();
+    }
+
+    /// С какого момента звук идёт от `position`. `None` — позиция стоит:
+    /// пауза, ждём сеть или тянут ползунок.
+    fn moving_since(&self) -> Option<Instant> {
+        (self.playing && !self.buffering && self.seeking.is_none()).then_some(self.position_at)
+    }
+
+    /// Пауза и продолжение. Последняя позиция бывает старше на секунду:
+    /// доводим её до текущей, иначе полоска на паузе отскочит назад.
+    fn set_playing(&mut self, playing: bool) {
+        let passed = self
+            .moving_since()
+            .map_or(0.0, |since| since.elapsed().as_secs_f32().min(1.0));
+        self.set_position(self.position + passed);
+        self.playing = playing;
     }
 
     fn gain(&self) -> f32 {
@@ -1784,18 +1798,13 @@ impl Library {
                 self.send(Command::Volume(self.player.gain()));
                 None
             }
-            Message::VolumeScroll(direction) => {
-                let step = if direction > 0.0 {
-                    VOLUME_STEP
-                } else {
-                    -VOLUME_STEP
-                };
+            Message::VolumeScroll(change) => {
                 let base = if self.player.muted {
                     0.0
                 } else {
                     self.player.volume
                 };
-                self.player.volume = (base + step).clamp(0.0, 1.0);
+                self.player.volume = (base + change).clamp(0.0, 1.0);
                 self.player.muted = self.player.volume <= 0.0;
                 self.motion
                     .volume
@@ -2361,11 +2370,11 @@ impl Library {
     fn toggle_play(&mut self) -> Option<Effect> {
         let index = self.queue.as_ref()?.current;
         if self.player.playing {
-            self.player.playing = false;
+            self.player.set_playing(false);
             self.send(Command::Pause);
             None
         } else if self.player.loaded {
-            self.player.playing = true;
+            self.player.set_playing(true);
             self.send(Command::Resume);
             None
         } else {
@@ -2584,7 +2593,7 @@ impl Library {
                 width - sidebar,
                 turn,
                 moment.now,
-                prefs.visualizer,
+                prefs,
                 false
             )
         ]
@@ -2737,15 +2746,7 @@ impl Library {
                 ink,
             )
         };
-        let player = self.player_bar(
-            covers,
-            compact,
-            window.width,
-            turn,
-            now,
-            prefs.visualizer,
-            true,
-        );
+        let player = self.player_bar(covers, compact, window.width, turn, now, prefs, true);
         let below = window.height * (1.0 - shown);
         let sheet = iced::widget::stack![
             fill(|| container::Style {
@@ -3184,7 +3185,7 @@ impl Library {
         bar_width: f32,
         turn: f32,
         now: Instant,
-        visualizer: bool,
+        prefs: &Prefs,
         fullscreen: bool,
     ) -> Element<'a, App> {
         let player = &self.player;
@@ -3206,7 +3207,9 @@ impl Library {
         } else {
             (theme::surface_1(), theme::surface_4())
         };
-        let seek = self.seek_row(now, 36.0, true, track_color);
+        // Дорожка по краю острова лежит отдельным слоем, времени рядом с ней нет.
+        let on_edge = prefs.timeline_top;
+        let seek = (!on_edge).then(|| self.seek_row(now, 36.0, true, track_color));
         // Пока тянут дорожку, остальное бледнеет: видно только место в песне.
         let ink = 1.0 - SEEK_FADE * anim::progress(&motion.seek_grab, now);
         let faded = theme::Ink::enter(ink);
@@ -3580,7 +3583,7 @@ impl Library {
         // спектром, виджеты плеера создавались бы заново и нажатая кнопка
         // забывала бы о нажатии. Так терялся первый щелчок по окну без фокуса:
         // с фокусом оживает спектр.
-        let spectrum: Element<'a, App> = if visualizer && self.spectrum.moving() {
+        let spectrum: Element<'a, App> = if prefs.visualizer && self.spectrum.moving() {
             // Цвет волны: акцент, а с VibeColorizer — цвет трека.
             let color = theme::alpha(self.wave_color(now), SPECTRUM_ALPHA * ink);
             let bars = visualizer::bars(
@@ -3612,19 +3615,47 @@ impl Library {
         .padding(player_padding(fullscreen))
         .width(Length::Fill)
         .height(PLAYER_HEIGHT);
-        let bar = iced::widget::stack![plate, bar];
+        let mut bar = iced::widget::stack![plate, bar];
+        if on_edge {
+            let line = timeline::edge(
+                self.seek_track(now, track_color),
+                timeline::Plate {
+                    height: PLAYER_HEIGHT - 2.0 * PAGE_GAP,
+                    radius: PAGE_RADIUS,
+                },
+                clock,
+                |value| Lib(Message::SeekDrag(value)),
+                Lib(Message::SeekCommit),
+            );
+            bar = bar.push(container(seek_area(line)).padding(Padding {
+                top: PAGE_GAP - timeline::EDGE_ABOVE,
+                bottom: 0.0,
+                ..player_padding(fullscreen)
+            }));
+        }
         // Колесо мыши над плеером меняет громкость.
-        mouse_area(bar)
-            .on_scroll(|delta| {
-                let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) =
-                    delta;
-                if y == 0.0 {
-                    Lib(Message::Noop)
-                } else {
-                    Lib(Message::VolumeScroll(y))
-                }
-            })
-            .into()
+        mouse_area(bar).on_scroll(volume_wheel).into()
+    }
+
+    /// Где музыка сейчас — для дорожки перемотки; `color` — её ещё не сыгранная
+    /// часть.
+    fn seek_track(&self, now: Instant, color: Color) -> timeline::Track {
+        // Без длительности трек играет, но перематывать некуда.
+        let total = self
+            .current_duration()
+            .filter(|_| self.current_shown().is_some());
+        let end = total.unwrap_or(0.0).max(1.0);
+        timeline::Track {
+            end,
+            value: self.player.seeking.unwrap_or(self.player.position).min(end),
+            since: self.player.moving_since(),
+            enabled: total.is_some(),
+            touch: rail::Touch {
+                hover: anim::progress(&self.motion.seek_hover, now),
+                grab: anim::progress(&self.motion.seek_grab, now),
+            },
+            color,
+        }
     }
 
     /// Перемотка: время слева, дорожка и, если `with_total`, длительность
@@ -3638,7 +3669,6 @@ impl Library {
         track_color: Color,
     ) -> Element<'_, App> {
         let has_track = self.current_shown().is_some();
-        // Без длительности трек играет, но перематывать некуда.
         let total = self.current_duration();
         // Пока тянут дорожку, слева время точки, куда отпустят.
         let grabbed = self.player.seeking.is_some();
@@ -3649,15 +3679,17 @@ impl Library {
         } else {
             (Style::Caption, theme::text_secondary())
         };
-        let touch = rail::Touch {
-            hover: anim::progress(&self.motion.seek_hover, now),
-            grab: anim::progress(&self.motion.seek_grab, now),
-        };
+        let seek = timeline::inline(
+            self.seek_track(now, track_color),
+            clock,
+            |value| Lib(Message::SeekDrag(value)),
+            Lib(Message::SeekCommit),
+        );
         let mut line = row![
             theme::line(clock(position), style, color)
                 .width(time_width)
                 .align_x(Alignment::End),
-            seek_bar(position, total.filter(|_| has_track), touch, track_color),
+            seek_area(seek),
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -3738,15 +3770,7 @@ impl Library {
         let region = mouse_area(region)
             .on_enter(Lib(Message::VolumePanelHover(true)))
             .on_exit(Lib(Message::VolumePanelHover(false)))
-            .on_scroll(|delta| {
-                let (mouse::ScrollDelta::Lines { y, .. } | mouse::ScrollDelta::Pixels { y, .. }) =
-                    delta;
-                if y == 0.0 {
-                    Lib(Message::Noop)
-                } else {
-                    Lib(Message::VolumeScroll(y))
-                }
-            });
+            .on_scroll(volume_wheel);
         // Центр панели над центром значка; низ полосы — на верхнем краю значка.
         let right = PLAYER_SIDE + (VOLUME_ICON_SIDE - VOLUME_PANEL_WIDTH) / 2.0;
         let bottom = (PLAYER_HEIGHT + VOLUME_ICON_SIDE) / 2.0;
@@ -3763,6 +3787,16 @@ impl Library {
                 })
                 .into(),
         )
+    }
+}
+
+/// Колесо или тачпад над плеером и панелью громкости.
+fn volume_wheel(delta: mouse::ScrollDelta) -> App {
+    let change = wheel::volume_change(delta);
+    if change == 0.0 {
+        Lib(Message::Noop)
+    } else {
+        Lib(Message::VolumeScroll(change))
     }
 }
 
@@ -4297,44 +4331,9 @@ fn play_cell<'a>(name: Icon, color: Color, message: Message) -> Element<'a, App>
         .into()
 }
 
-/// Дорожка перемотки на месте `position` из `total` секунд (`None` —
-/// перематывать некуда). Рисует её [`rail`], а нажатия ловит невидимый
-/// ползунок поверх.
-fn seek_bar<'a>(
-    position: f32,
-    total: Option<f32>,
-    touch: rail::Touch,
-    track: Color,
-) -> Element<'a, App> {
-    let end = total.unwrap_or(0.0).max(1.0);
-    let at = position.min(end);
-    let line = rail::seek(
-        at / end,
-        SEEK_HEIGHT,
-        touch,
-        total.is_some(),
-        track,
-        clock(at),
-    );
-    let hidden = slider(0.0..=end, at, |value| Lib(Message::SeekDrag(value)))
-        .on_release(Lib(Message::SeekCommit))
-        .step(0.01_f32)
-        .height(SEEK_HEIGHT)
-        .style(|_, _| slider::Style {
-            rail: slider::Rail {
-                backgrounds: (Color::TRANSPARENT.into(), Color::TRANSPARENT.into()),
-                width: 0.0,
-                border: Border::default(),
-            },
-            handle: slider::Handle {
-                // Ручка без ширины: точка ровно под курсором.
-                shape: slider::HandleShape::Circle { radius: 0.0 },
-                background: Color::TRANSPARENT.into(),
-                border_width: 0.0,
-                border_color: Color::TRANSPARENT,
-            },
-        });
-    mouse_area(iced::widget::stack![line, hidden])
+/// Дорожка перемотки под мышью толще: следим за наведением.
+fn seek_area<'a>(line: Element<'a, App>) -> Element<'a, App> {
+    mouse_area(line)
         .on_enter(Lib(Message::SeekHover(true)))
         .on_exit(Lib(Message::SeekHover(false)))
         .into()

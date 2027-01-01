@@ -222,6 +222,34 @@ fn hidden_window_stays_paused_without_minimize() {
     assert!(!app.wants_frames());
 }
 
+// Уронит: пробел не ставит на паузу, зажатый щёлкает ею или срабатывает
+// вместе с модификатором.
+#[test]
+fn space_toggles_playback_once() {
+    use iced::keyboard::{self, key};
+    let press = |modifiers, repeat| {
+        let space = keyboard::Key::Named(key::Named::Space);
+        AppMessage::Key(keyboard::Event::KeyPressed {
+            key: space.clone(),
+            modified_key: space,
+            physical_key: key::Physical::Code(key::Code::Space),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: Some(" ".into()),
+            repeat,
+        })
+    };
+    let none = keyboard::Modifiers::empty();
+    let mut app = playing_app();
+    let _ = app.update(press(none, false));
+    assert!(!library(&app).player.playing);
+    let _ = app.update(press(none, true));
+    let _ = app.update(press(keyboard::Modifiers::SHIFT, false));
+    assert!(!library(&app).player.playing);
+    let _ = app.update(press(none, false));
+    assert!(library(&app).player.playing);
+}
+
 // Уронит: спрятанное в трей приложение перестаёт слушаться кнопок плеера
 // (паузу, «следующий») или само показывает окно.
 #[test]

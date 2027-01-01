@@ -2,16 +2,15 @@
 //! толще под мышью, а пока её тянут — ещё толще, и над точкой стоит время.
 //! Та же линия, только в 2 px, идёт под играющей строкой в списках и очереди.
 //!
-//! Виджет только рисует. Нажатия в плеере ловит невидимый ползунок iced,
-//! который лежит поверх (`bar` в `library.rs`): у своей ручки iced две части
-//! дорожки стыкуются со щелью, заметной на толстой линии.
+//! Здесь только вид. Нажатия и плавный ход дорожки плеера — в
+//! [`super::timeline`].
 
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::renderer::{self, Quad, Renderer as _};
 use iced::advanced::text::{self, Paragraph as _, Renderer as _};
 use iced::advanced::widget::{Tree, Widget};
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
-use iced::{Border, Color, Element, Length, Pixels, Rectangle, Size, Theme, mouse};
+use iced::{Border, Color, Element, Length, Pixels, Point, Rectangle, Size, Theme, mouse};
 
 use super::theme::{self, Style};
 
@@ -22,7 +21,7 @@ const GRABBED: f32 = 12.0;
 /// Толщина линии под играющей строкой.
 pub const THIN: f32 = 2.0;
 /// Радиус ручки под мышью.
-const KNOB: f32 = 6.0;
+pub const KNOB: f32 = 6.0;
 /// Подпись времени: поля, зазор до дорожки и сдвиг при появлении.
 const BUBBLE_PAD: f32 = 8.0;
 const BUBBLE_HEIGHT: f32 = 24.0;
@@ -31,11 +30,10 @@ const BUBBLE_RISE: f32 = 4.0;
 
 type Paragraph = <iced::Renderer as text::Renderer>::Paragraph;
 
-/// Дорожка плеера.
-pub struct Rail {
+/// Как нарисовать дорожку.
+pub struct Look {
     /// Сыгранная доля, 0…1.
     share: f32,
-    height: f32,
     thickness: f32,
     /// Радиус ручки; 0 — не видна.
     knob: f32,
@@ -67,37 +65,109 @@ impl Touch {
     }
 }
 
-/// Дорожка плеера высотой `height`. `time` — подпись точки, пока её тянут.
-pub fn seek(
-    share: f32,
-    height: f32,
-    touch: Touch,
-    enabled: bool,
-    track: Color,
-    time: String,
-) -> Rail {
-    Rail {
-        share: clean(share),
-        height,
-        thickness: touch.thickness(),
-        knob: if enabled { touch.knob() } else { 0.0 },
-        track,
-        fill: enabled.then(theme::accent),
-        bubble: (enabled && touch.grab > 0.0).then_some((time, touch.grab)),
+impl Look {
+    /// Дорожка плеера. `time` — подпись точки, пока её тянут.
+    pub fn seek(share: f32, touch: Touch, enabled: bool, track: Color, time: String) -> Self {
+        Self {
+            share: clean(share),
+            thickness: touch.thickness(),
+            knob: if enabled { touch.knob() } else { 0.0 },
+            track,
+            fill: enabled.then(theme::accent),
+            bubble: (enabled && touch.grab > 0.0).then_some((time, touch.grab)),
+        }
+    }
+
+    pub fn draw(&self, renderer: &mut iced::Renderer, bounds: Rectangle) {
+        let middle = bounds.center_y();
+        let point = bounds.x + bounds.width * self.share;
+        let rail = Rectangle {
+            y: middle - self.thickness / 2.0,
+            height: self.thickness,
+            ..bounds
+        };
+        pill(renderer, rail, self.track);
+        if let Some(fill) = self.fill {
+            pill(
+                renderer,
+                Rectangle {
+                    width: bounds.width * self.share,
+                    ..rail
+                },
+                fill,
+            );
+        }
+        knob(renderer, Point::new(point, middle), self.knob);
+        if let Some((time, shown)) = &self.bubble {
+            bubble(renderer, time, point, bounds.y - BUBBLE_GAP, None, *shown);
+        }
     }
 }
 
-/// Линия под играющей строкой.
-pub fn thin(share: f32) -> Rail {
-    Rail {
+/// Линия под играющей строкой: сыгранная доля `share`.
+pub struct Thin(Look);
+
+pub fn thin(share: f32) -> Thin {
+    Thin(Look {
         share: clean(share),
-        height: THIN,
         thickness: THIN,
         knob: 0.0,
         track: theme::tint(0.14),
         fill: Some(theme::accent()),
         bubble: None,
-    }
+    })
+}
+
+/// Ручка дорожки; с нулевым радиусом её нет.
+pub fn knob(renderer: &mut iced::Renderer, center: Point, radius: f32) {
+    pill(
+        renderer,
+        Rectangle {
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2.0,
+            height: radius * 2.0,
+        },
+        theme::text_primary(),
+    );
+}
+
+/// Время над дорожкой: по центру `x`, но не дальше краёв `room`. `bottom` —
+/// нижний край подписи, `shown` — насколько она проступила.
+pub fn bubble(
+    renderer: &mut iced::Renderer,
+    time: &str,
+    x: f32,
+    bottom: f32,
+    room: Option<Rectangle>,
+    shown: f32,
+) {
+    let wide = Paragraph::with_text(caption(time, Size::new(f32::INFINITY, 16.0)));
+    let size = Size::new(wide.min_width() + 2.0 * BUBBLE_PAD, BUBBLE_HEIGHT);
+    let left = x - size.width / 2.0;
+    let left = room.map_or(left, |room| {
+        left.clamp(room.x, (room.x + room.width - size.width).max(room.x))
+    });
+    let top = bottom - size.height + BUBBLE_RISE * (1.0 - shown);
+    let bounds = Rectangle::new(Point::new(left, top), size);
+    // Своим слоем: в одном слое iced рисует значки и текст поверх любых
+    // прямоугольников, и кнопки просвечивали бы сквозь подпись.
+    renderer.with_layer(bounds, |renderer| {
+        renderer.fill_quad(
+            Quad {
+                bounds,
+                border: Border::default().rounded(7),
+                ..Quad::default()
+            },
+            theme::alpha(theme::text_primary(), shown),
+        );
+        renderer.fill_text(
+            caption(time, size).with_content(time.to_owned()),
+            bounds.center(),
+            theme::alpha(theme::surface_1(), shown),
+            bounds,
+        );
+    });
 }
 
 /// Сыгранная доля: длительность приходит от сервера и бывает нулевой.
@@ -139,9 +209,9 @@ fn pill(renderer: &mut iced::Renderer, bounds: Rectangle, color: Color) {
     );
 }
 
-impl<Message> Widget<Message, Theme, iced::Renderer> for Rail {
+impl<Message> Widget<Message, Theme, iced::Renderer> for Thin {
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(self.height))
+        Size::new(Length::Fill, Length::Fixed(THIN))
     }
 
     fn layout(
@@ -150,7 +220,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Rail {
         _renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        layout::atomic(limits, Length::Fill, self.height)
+        layout::atomic(limits, Length::Fill, THIN)
     }
 
     fn draw(
@@ -163,72 +233,13 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for Rail {
         _cursor: mouse::Cursor,
         _viewport: &Rectangle,
     ) {
-        let bounds = layout.bounds();
-        let middle = bounds.center_y();
-        let point = bounds.x + bounds.width * self.share;
-        let rail = Rectangle {
-            y: middle - self.thickness / 2.0,
-            height: self.thickness,
-            ..bounds
-        };
-        pill(renderer, rail, self.track);
-        if let Some(fill) = self.fill {
-            pill(
-                renderer,
-                Rectangle {
-                    width: bounds.width * self.share,
-                    ..rail
-                },
-                fill,
-            );
-        }
-        if self.knob > 0.0 {
-            pill(
-                renderer,
-                Rectangle {
-                    x: point - self.knob,
-                    y: middle - self.knob,
-                    width: self.knob * 2.0,
-                    height: self.knob * 2.0,
-                },
-                theme::text_primary(),
-            );
-        }
-        if let Some((time, shown)) = &self.bubble {
-            let wide = Paragraph::with_text(caption(time, Size::new(f32::INFINITY, 16.0)));
-            let size = Size::new(wide.min_width() + 2.0 * BUBBLE_PAD, BUBBLE_HEIGHT);
-            let bubble = Rectangle::new(
-                iced::Point::new(
-                    point - size.width / 2.0,
-                    bounds.y - BUBBLE_GAP - size.height + BUBBLE_RISE * (1.0 - shown),
-                ),
-                size,
-            );
-            // Своим слоем: в одном слое iced рисует значки и текст поверх
-            // любых прямоугольников, и кнопки просвечивали бы сквозь подпись.
-            renderer.with_layer(bubble, |renderer| {
-                renderer.fill_quad(
-                    Quad {
-                        bounds: bubble,
-                        border: Border::default().rounded(7),
-                        ..Quad::default()
-                    },
-                    theme::alpha(theme::text_primary(), *shown),
-                );
-                renderer.fill_text(
-                    caption(time, size).with_content(time.clone()),
-                    bubble.center(),
-                    theme::alpha(theme::surface_1(), *shown),
-                    bubble,
-                );
-            });
-        }
+        self.0.draw(renderer, layout.bounds());
     }
 }
 
-impl<'a, Message: 'a> From<Rail> for Element<'a, Message> {
-    fn from(rail: Rail) -> Self {
-        Element::new(rail)
+impl<'a, Message: 'a> From<Thin> for Element<'a, Message> {
+    fn from(thin: Thin) -> Self {
+        Element::new(thin)
     }
 }
 

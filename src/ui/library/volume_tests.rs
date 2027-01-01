@@ -64,7 +64,7 @@ fn every_volume_control_is_remembered() {
     assert_eq!(app.volume, VolumePrefs::default());
     for (message, expected) in [
         (Message::VolumeSet(0.4), prefs(40, false)),
-        (Message::VolumeScroll(1.0), prefs(45, false)),
+        (Message::VolumeScroll(0.05), prefs(45, false)),
         (Message::Volume(0.3), prefs(30, false)),
         (Message::ToggleMute, prefs(30, true)),
         (Message::ToggleMute, prefs(30, false)),

@@ -452,6 +452,16 @@ fn appearance<'a>(prefs: Prefs, palette: &'a palette::State, room: f32) -> Vec<E
             "спектр анимация эквалайзер",
             switch(prefs.visualizer, |_| App::ToggleVisualizer),
         ),
+        item(
+            "Перемотка в плеере",
+            "Под кнопками или полоской по верхнему краю плеера".to_owned(),
+            "плеер таймлайн дорожка время полоса вид",
+            segments(
+                [(false, "Под кнопками"), (true, "Сверху")],
+                prefs.timeline_top,
+                |top| Some(App::SetTimelineTop(top)),
+            ),
+        ),
     ]
 }
 
