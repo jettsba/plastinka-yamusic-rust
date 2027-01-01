@@ -19,9 +19,11 @@ use super::{App, Effect, Lib, Library, Message, START_SECTION, Section};
 use crate::api::{self, AlbumCard, ArtistRef, Found, SearchKind, Track};
 use crate::player::{Command, Sound};
 use crate::plugins::fckcensor::{
-    self, AlbumPatch, Censor, Decision, ExplicitCache, ListState, Replacement, Replacements,
+    self, AlbumPatch, Censor, CensorList, Decision, ExplicitCache, ListState, Replacement,
+    Replacements,
 };
 use crate::plugins::listen_time::Period;
+use crate::plugins::restored;
 use crate::plugins::slopless::{self, Label};
 use crate::plugins::{PluginSettings, copy_name, stale, unix_now};
 use crate::relink::{self, Relinks};
@@ -155,6 +157,11 @@ impl Library {
     /// FckCensor включён и список есть.
     pub(super) fn censor_on(&self) -> Option<&Censor> {
         self.plugins.fckcensor.then_some(&self.censor)
+    }
+
+    /// Список FckCensor для загрузки в фоне: плагин включён и список есть.
+    pub(super) fn censor_list(&self) -> Option<std::sync::Arc<CensorList>> {
+        self.censor_on()?.list().cloned()
     }
 
     /// Трек, как его показывать: с подменой FckCensor, если она есть.
@@ -551,12 +558,16 @@ impl Library {
                 if !fresh {
                     self.refresh_censor();
                 }
+                self.insert_local_likes();
                 effect
             }
             Msg::CensorRefreshed(result) => {
                 self.io.censor_refreshing = false;
                 match result {
-                    Ok(loaded) => self.censor.loaded(loaded, None),
+                    Ok(loaded) => {
+                        self.censor.loaded(loaded, None);
+                        self.insert_local_likes();
+                    }
                     Err(error) => self.censor.failed(error),
                 }
                 None
@@ -834,8 +845,12 @@ impl Library {
     /// Альбом открылся: если в списке FckCensor есть его состав, догружаем
     /// треки по нему.
     pub(super) fn album_volumes(&mut self, serial: u64, album: &str) {
-        let Some(volumes) = self
-            .album_patch(album)
+        let Some(list) = self.censor_list() else {
+            return;
+        };
+        let Some(volumes) = list
+            .albums
+            .get(album)
             .map(|patch| patch.volumes.clone())
             .filter(|volumes| !volumes.is_empty())
         else {
@@ -847,15 +862,8 @@ impl Library {
         let token = self.token.clone();
         self.tasks.push(Task::perform(
             async move {
-                api::fetch_tracks(&http, &token.access_token, &volumes, |_| {})
+                restored::tracks(&http, &token.access_token, &list, &volumes)
                     .await
-                    .map(|tracks| {
-                        // Порядок — как в составе.
-                        volumes
-                            .iter()
-                            .filter_map(|id| tracks.iter().find(|track| track.id == *id).cloned())
-                            .collect()
-                    })
                     .map_err(Failure::from)
             },
             move |result| plugin(Msg::AlbumVolumes(serial, result)),
@@ -1002,7 +1010,7 @@ impl Library {
         let settings = &self.plugins;
         let mut entries = Vec::new();
 
-        let hint = "Названия, обложки и звук без цензуры: из списка FckCensorData, \
+        let hint = "Названия, обложки и звук без цензуры: из списка FkCensorData, \
          explicit-версия из каталога Яндекса или ваш файл";
         let mut rows = column![setting_row(
             "FckCensor",
@@ -1268,7 +1276,7 @@ impl Library {
         let (hint, retry) = match &self.censor.state {
             ListState::Off | ListState::Loading => ("Загружаем список…".to_owned(), false),
             ListState::Ready(loaded) => {
-                let count = loaded.list.tracks.len();
+                let count = loaded.list.track_count();
                 let mut text = format!(
                     "{count} {} · обновлён {}",
                     plural(count, ["трек", "трека", "треков"]),

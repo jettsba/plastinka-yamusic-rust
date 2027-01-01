@@ -11,10 +11,10 @@ FckCensorData не смотрели и не переносили. Взяты т�
 
 ### Запрос
 
-`GET https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json`
+`GET https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json`
 
 - Без заголовков и токена. Токен Яндекса сюда не уходит никогда.
-- Ответ: `text/plain; charset=utf-8`, около 110 КБ, `Cache-Control:
+- Ответ: `text/plain; charset=utf-8`, около 800 КБ, `Cache-Control:
   max-age=300` и `ETag`. Повторный запрос шлём с `If-None-Match`, ответ 304 —
   список не изменился.
 - Читаем не больше 4 МБ. Больше — ошибка «список слишком большой».

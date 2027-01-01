@@ -34,7 +34,7 @@ cargo metadata --format-version 1
 | Что | Зачем | Когда |
 |---|---|---|
 | API Яндекс Музыки и Яндекс ID | вход, каталог, поток, тексты | всегда |
-| [Hazzz895/FckCensorData](https://github.com/Hazzz895/FckCensorData) | названия и обложки без цензуры | только с включённым плагином FckCensor |
+| [fcensor-data/FkCensorData](https://github.com/fcensor-data/FkCensorData) | названия и обложки без цензуры, удалённые треки и альбомы | только с включённым плагином FckCensor |
 | [slopless.art](https://slopless.art) | метки ИИ-исполнителей | только с включённым плагином Slopless |
 | [LRCLib](https://lrclib.net) | синхронный текст, если у Яндекса его нет | при открытии текста песни |
 | GitHub Releases этого репозитория | проверка и загрузка обновлений | только по кнопке или с включённым автообновлением |

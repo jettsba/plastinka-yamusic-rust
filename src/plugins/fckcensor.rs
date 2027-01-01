@@ -1,5 +1,5 @@
 //! FckCensor: названия, обложки и исполнители без цензуры из списка
-//! `Hazzz895/FckCensorData` (`list_v2.json`) и звук без цензуры — из
+//! `fcensor-data/FkCensorData` (`list_v2.json`) и звук без цензуры — из
 //! хранилищ списка, с Яндекса или из файла, который выбрал сам пользователь.
 //!
 //! Откуда берётся звук трека, по порядку ([`Censor::sound`]):
@@ -30,10 +30,10 @@ use crate::storage::{AppDirs, StorageError};
 
 /// Список без цензуры.
 pub const LIST_URL: &str =
-    "https://raw.githubusercontent.com/Hazzz895/FckCensorData/main/list_v2.json";
+    "https://raw.githubusercontent.com/fcensor-data/FkCensorData/main/list_v2.json";
 /// Страница проекта списка: ссылка в настройках.
-pub const PROJECT_URL: &str = "https://github.com/Hazzz895/FckCensorData";
-/// Больше списка не читаем: сейчас он около 110 КБ.
+pub const PROJECT_URL: &str = "https://github.com/fcensor-data/FkCensorData";
+/// Больше списка не читаем: сейчас он около 800 КБ.
 const LIST_LIMIT: usize = 4 * 1024 * 1024;
 /// Кэш списка старше — обновляем в фоне.
 pub const LIST_FRESH: Duration = Duration::from_secs(6 * 3600);
@@ -44,7 +44,7 @@ pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Разница длительностей, при которой трек ещё считается тем же.
 const DURATION_SLACK: Duration = Duration::from_secs(10);
 /// Файлы в кэше плагинов.
-const LIST_FILE: &str = "fckcensor-list.json";
+const LIST_FILE: &str = "fckcensor-list-v2.json";
 const EXPLICIT_FILE: &str = "fckcensor-explicit.json";
 /// Файл ручных замен в каталоге настроек.
 const REPLACEMENTS_FILE: &str = "replacements.toml";
@@ -90,6 +90,14 @@ pub struct AlbumPatch {
     pub volumes: Vec<String>,
     /// Исполнители треков альбома = исполнители альбома.
     pub replace_artists: bool,
+    /// Дата выхода, как в списке: «2019-02-01T00:00:00+03:00».
+    pub released: Option<String>,
+}
+
+impl AlbumPatch {
+    pub fn year(&self) -> Option<u32> {
+        self.released.as_deref()?.get(..4)?.parse().ok()
+    }
 }
 
 /// Разобранный список.
@@ -102,6 +110,12 @@ pub struct CensorList {
     /// Прямые ссылки на звук без цензуры из хранилищ списка: номер трека →
     /// https-адрес файла (репозиторий списка).
     pub urls: HashMap<String, String>,
+    /// Длительность файла без цензуры, мс.
+    pub durations: HashMap<String, u64>,
+    /// Альбом, в состав которого список ставит трек.
+    pub track_albums: HashMap<String, String>,
+    /// Популярные треки исполнителя, у которого в Яндексе ничего не осталось.
+    pub popular: HashMap<String, Vec<String>>,
 }
 
 impl CensorList {
@@ -143,6 +157,12 @@ impl CensorList {
         Some(patched)
     }
 
+    /// Сколько треков список меняет: название, обложку, исполнителей или звук.
+    pub fn track_count(&self) -> usize {
+        let only_sound = |id: &&String| !self.tracks.contains_key(*id);
+        self.tracks.len() + self.urls.keys().filter(only_sound).count()
+    }
+
     /// Трек Яндекса, у которого брать звук, по списку.
     pub fn sound_of(&self, id: &str) -> Option<&str> {
         self.tracks.get(id)?.sound.as_deref()
@@ -177,7 +197,11 @@ pub fn parse_list(body: &[u8]) -> Result<CensorList, ListError> {
                 if !track.is_object() {
                     continue;
                 }
-                list.tracks.insert(id, track_patch(track));
+                let patch = track_patch(track);
+                // Запись только с текстом песни: подменять нечего.
+                if patch != TrackPatch::default() {
+                    list.tracks.insert(id, patch);
+                }
             }
         }
         if let Some(albums) = source.get("albums").and_then(Value::as_object) {
@@ -186,7 +210,29 @@ pub fn parse_list(body: &[u8]) -> Result<CensorList, ListError> {
                 if !album.is_object() {
                     continue;
                 }
-                list.albums.insert(id, album_patch(album));
+                let patch = album_patch(album);
+                for track in &patch.volumes {
+                    list.track_albums
+                        .entry(track.clone())
+                        .or_insert_with(|| id.clone());
+                }
+                list.albums.insert(id, patch);
+            }
+        }
+        if let Some(artists) = source.get("artists").and_then(Value::as_object) {
+            for (id, artist) in artists {
+                let popular: Vec<String> = artist
+                    .pointer("/__fckCensor/popular")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(api::numeric_id)
+                    .collect();
+                if let Some(id) = list_id(id)
+                    && !popular.is_empty()
+                {
+                    list.popular.insert(id, popular);
+                }
             }
         }
         // Хранилища звука: прямые ссылки на файлы без цензуры (как в
@@ -204,6 +250,18 @@ pub fn parse_list(body: &[u8]) -> Result<CensorList, ListError> {
                 .flatten()
                 .filter_map(|item| api::numeric_id(item.get("id").unwrap_or(item)))
                 .collect();
+            for item in storage
+                .get("trackIds")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(id) = item.get("id").and_then(api::numeric_id)
+                    && let Some(duration) = item.get("durationMs").and_then(Value::as_u64)
+                {
+                    list.durations.insert(id, duration);
+                }
+            }
             let keys: Vec<String> = storage
                 .get("tracks")
                 .and_then(Value::as_object)
@@ -294,10 +352,13 @@ fn plausible_url(url: &str) -> bool {
         && !url.chars().any(|ch| ch.is_whitespace() || ch.is_control())
 }
 
-/// Адрес обложки из списка: шаблон без схемы, с `%%`.
+/// Здесь список хранит свои обложки: готовые файлы, без `%%` в адресе.
+pub const COVERS: &str = "raw.githubusercontent.com/fcensor-data/";
+
+/// Адрес обложки из списка без схемы: шаблон с `%%` или файл самого списка.
 fn cover(value: Option<&Value>) -> Option<String> {
     let uri = value.and_then(Value::as_str).and_then(api::clean)?;
-    (!uri.contains("://") && uri.contains("%%")).then_some(uri)
+    (!uri.contains("://") && (uri.contains("%%") || uri.starts_with(COVERS))).then_some(uri)
 }
 
 fn artists(value: Option<&Value>) -> Option<Vec<ArtistRef>> {
@@ -341,6 +402,7 @@ fn album_patch(value: &Value) -> AlbumPatch {
             .and_then(|spoof| spoof.get("replaceArtistsInAlbumVolumes"))
             .and_then(Value::as_bool)
             == Some(true),
+        released: text(value.get("releaseDate")),
     }
 }
 
@@ -1089,7 +1151,7 @@ mod tests {
     #[test]
     fn covers_with_scheme_are_ignored() {
         let list = parse_list(
-            br#"{"sources":[{"tracks":{"1":{"coverUri":"https://evil/%%"},"2":{"coverUri":"t2.genius.com/unsafe/%%/x"}}}]}"#,
+            br#"{"sources":[{"tracks":{"1":{"title":"x","coverUri":"https://evil/%%"},"2":{"coverUri":"t2.genius.com/unsafe/%%/x"}}}]}"#,
         )
         .unwrap();
         assert_eq!(list.tracks.get("1").unwrap().cover_uri, None);

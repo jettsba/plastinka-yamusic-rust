@@ -18,6 +18,7 @@ use crate::api::{
     self, AlbumCard, AllFound, ArtistCard, Best, Found, PlaylistCard, SEARCH_LAST_PAGE, SearchKind,
     Track,
 };
+use crate::plugins::restored;
 use crate::ui::queue::{ListKey, Queue};
 use crate::ui::{Failure, FailureKind};
 
@@ -523,30 +524,37 @@ impl Library {
         };
         let token = self.token.clone();
         let target = target.clone();
+        let list = self.censor_list();
         Task::perform(
             async move {
                 let token = &token.access_token;
                 match target {
-                    Target::Album(id) => Loaded::Album(
-                        api::fetch_album(&http, token, &id)
-                            .await
-                            .map_err(Failure::from),
-                    ),
-                    Target::Artist(id) => Loaded::Artist(
-                        api::fetch_artist(&http, token, &id)
-                            .await
-                            .map_err(Failure::from),
-                    ),
+                    Target::Album(id) => {
+                        let mut found = api::fetch_album(&http, token, &id).await;
+                        if let Some(list) = &list {
+                            found = restored::album(&http, token, list, &id, found).await;
+                        }
+                        Loaded::Album(found.map_err(Failure::from))
+                    }
+                    Target::Artist(id) => {
+                        let mut found = api::fetch_artist(&http, token, &id).await;
+                        if let (Some(list), Ok(artist)) = (&list, &mut found) {
+                            restored::artist(list, artist);
+                        }
+                        Loaded::Artist(found.map_err(Failure::from))
+                    }
                     Target::Playlist { owner, kind } => Loaded::Playlist(
                         api::fetch_playlist(&http, token, &owner, &kind)
                             .await
                             .map_err(Failure::from),
                     ),
-                    Target::ArtistTracks { id, .. } => Loaded::Tracks(
-                        api::fetch_artist_tracks(&http, token, &id, page)
-                            .await
-                            .map_err(Failure::from),
-                    ),
+                    Target::ArtistTracks { id, .. } => {
+                        let mut found = api::fetch_artist_tracks(&http, token, &id, page).await;
+                        if let (Some(list), Ok(tracks)) = (&list, &mut found) {
+                            restored::artist_tracks(list, &id, page, tracks);
+                        }
+                        Loaded::Tracks(found.map_err(Failure::from))
+                    }
                     Target::TopArtists => Loaded::Top(
                         api::fetch_month_top(&http, token)
                             .await
@@ -978,11 +986,14 @@ impl Library {
         };
         let token = self.token.clone();
         let query = self.search.query.clone();
+        let list = self.censor_list().filter(|_| page == 0);
         Task::perform(
             async move {
-                api::search(&http, &token.access_token, &query, kind, page)
-                    .await
-                    .map_err(Failure::from)
+                let mut found = api::search(&http, &token.access_token, &query, kind, page).await;
+                if let (Some(list), Ok(result)) = (&list, &mut found) {
+                    restored::search(list, &query, result);
+                }
+                found.map_err(Failure::from)
             },
             move |result| Message::SearchLoaded(generation, kind, page, result),
         )
