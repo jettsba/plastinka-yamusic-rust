@@ -52,7 +52,11 @@ const COVER_RADIUS: f32 = widgets::RADIUS_L;
 /// Доля высоты страницы под обложку и место под остальное: ряд с источником,
 /// название, кнопки и подпись «Далее».
 const COVER_SHARE: f32 = 0.43;
-const AROUND_COVER: f32 = 256.0;
+const AROUND_COVER: f32 = 262.0;
+/// Под кнопками: отступ до «Далее» и от неё до качества. На глаз они равны:
+/// у кнопок своё поле вокруг значка.
+const FOOT_TOP: f32 = 4.0;
+const FOOT_GAP: f32 = 16.0;
 /// Насколько обложка меньше на паузе.
 const COVER_REST: f32 = 0.06;
 /// Подпись выхода из «Моей волны по треку».
@@ -1658,12 +1662,12 @@ impl Library {
             ),
         ]);
 
-        // Качество потока — своей строкой под паузой, в волне и вне её на одном
-        // месте. Строка стоит, даже пока качества не знаем: ничего не прыгает.
+        // Качество потока — последней строкой. Место под неё есть всегда, даже
+        // пока качества не знаем: ничего не прыгает.
         let quality =
             container(row![].push(self.player.stream.map(|info| quality_badge(info, true))))
                 .center_y(20);
-        // Ниже — что дальше.
+        // Над ней — что дальше.
         let next: Option<Element<'a, App>> = if foreign {
             None
         } else if self.wave.waiting {
@@ -1680,9 +1684,10 @@ impl Library {
             Some(theme::line(text, Style::Secondary, theme::text_secondary()).into())
         };
         let next = next.map(|next| container(next).center_y(20).max_width(text_width));
-        let foot = column![quality]
+        let foot = column![]
             .push(next)
-            .spacing(6)
+            .push(quality)
+            .spacing(FOOT_GAP)
             .align_x(Alignment::Center);
         // Длинное название прокручивается, как в плеере снизу.
         let title = container(
@@ -1746,7 +1751,7 @@ impl Library {
             .push(tags)
             .push(Space::new().height(breath(size.height, 0.024, 6.0, 18.0)))
             .push(buttons)
-            .push(Space::new().height(breath(size.height, 0.016, 4.0, 12.0)))
+            .push(Space::new().height(FOOT_TOP))
             .push(foot)
             .align_x(Alignment::Center),
         );
